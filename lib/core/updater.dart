@@ -151,10 +151,14 @@ class Updater extends ChangeNotifier with WidgetsBindingObserver {
     if (_triedAt != null && DateTime.now().difference(_triedAt!) < _every) return;
     try {
       await check();
-      if (state == UpdateState.available && !await _installer.metered()) await download();
+      await _autoDownload();
     } catch (e) {
       debugPrint('background update failed: ${e.runtimeType}');
     }
+  }
+
+  Future<void> _autoDownload() async {
+    if (auto && state == UpdateState.available && !await _installer.metered()) await download();
   }
 
   Map<String, String> _headers(String accept, String? token) => {
@@ -240,6 +244,8 @@ class Updater extends ChangeNotifier with WidgetsBindingObserver {
     await _store.write(token);
     _token = token;
     await _found(found);
+    // A failed download is offered again as a button, so connecting still counts as done.
+    unawaited(_autoDownload().catchError((Object e) => debugPrint('update download failed: ${e.runtimeType}')));
   }
 
   Future<void> disconnect() async {

@@ -93,7 +93,11 @@ void main() {
     await expectLater(u.connect('wrong'), throwsA(isA<ApiException>()));
     expect(store.value, isNull);
     await u.connect(' pat ');
-    expect((store.value, u.state), ('pat', UpdateState.available));
+    expect(store.value, 'pat');
+    for (var i = 0; i < 100 && u.state != UpdateState.ready; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(u.state, UpdateState.ready);
   });
 
   test('downloads on its own, keeps the token off storage, and installs', () async {
