@@ -20,7 +20,13 @@ Keychain. Environment variable values are never written to disk.
 ## Release
 
 1. Raise `version` in `pubspec.yaml` (both the number and the part after `+`) and `appVersion` in `lib/core/updater.dart`.
-2. Commit, then run `tool/release.sh "What changed"`.
+2. Commit and push to `main`.
+3. On GitHub, open Actions > Release > Run workflow. Or run `tool/release.sh "What changed"` on a computer that has the
+   signing key.
+
+The workflow needs one repository secret, `ANDROID_SIGNING`, holding the signing key and its password:
+
+    tar -cz -C android apex-release.jks key.properties | base64 -w0
 
 The script tests, builds, signs and publishes a GitHub release. Release builds are signed with
 `android/apex-release.jks`, described by `android/key.properties`. Both are ignored by git. Keep a backup: Android only
