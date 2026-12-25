@@ -1,0 +1,36 @@
+# Apex
+
+A mobile dashboard for Vercel, driven by an API token. Flutter, so the same code builds for Android and iOS.
+Unofficial; not affiliated with Vercel.
+
+- `lib/core` API client, encrypted session, cached/polling queries, formatting
+- `lib/widgets` Geist-style components and page scaffolding
+- `lib/screens` one file per area
+
+The app calls `https://api.vercel.com` directly from the device. The token is kept in the Android Keystore / iOS
+Keychain. Environment variable values are never written to disk.
+
+## Run and test
+
+    flutter run
+    flutter test
+
+`--dart-define=API_BASE=http://localhost:8787` points a build at a different API host.
+
+## Release
+
+1. Raise `version` in `pubspec.yaml` (both the number and the part after `+`) and `appVersion` in `lib/core/updater.dart`.
+2. Commit, then run `tool/release.sh "What changed"`.
+
+The script tests, builds, signs and publishes a GitHub release. Release builds are signed with
+`android/apex-release.jks`, described by `android/key.properties`. Both are ignored by git. Keep a backup: Android only
+installs an update that is signed with the same key.
+
+## In-app updates (Android)
+
+The app reads this repository's releases when it opens, at most every six hours. It downloads a newer version on
+unmetered connections, checks its SHA-256 against GitHub's, and offers to install it. While the repository is private,
+each phone needs a fine-grained GitHub token with read-only Contents access to this repository, entered under
+Settings > App updates. The token is stored encrypted and is never part of the APK.
+
+iOS needs a Mac with Xcode: `flutter build ipa`.
