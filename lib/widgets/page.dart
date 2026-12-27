@@ -6,6 +6,7 @@ import '../core/query.dart';
 import '../core/session.dart';
 import '../core/theme.dart';
 import '../core/watcher.dart';
+import 'glow.dart';
 import 'motion.dart';
 import 'ui.dart';
 
@@ -113,8 +114,12 @@ class Screen extends StatelessWidget {
     this.below,
     this.subtitle,
     this.leading,
+    this.light,
   });
   final String title;
+
+  /// Colours of the light behind the top of the screen.
+  final (Color, Color)? light;
   final String? subtitle;
   final Widget body;
   final List<Widget> actions;
@@ -122,56 +127,56 @@ class Screen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final g = context.g;
-    return Scaffold(
-      body: SafeArea(
-        bottom: false,
-        child: Column(
-          children: [
-            SizedBox(
-              height: 56,
-              child: Row(
-                children: [
-                  const SizedBox(width: 4),
-                  IconBtn(LucideIcons.arrowLeft, label: 'Back', onTap: () => Navigator.maybePop(context)),
-                  const SizedBox(width: 4),
-                  if (leading != null) ...[leading!, const SizedBox(width: 10)],
-                  Expanded(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
+    final content = SafeArea(
+      bottom: false,
+      child: Column(
+        children: [
+          SizedBox(
+            height: 64,
+            child: Row(
+              children: [
+                const SizedBox(width: 4),
+                IconBtn(LucideIcons.arrowLeft, label: 'Back', onTap: () => Navigator.maybePop(context)),
+                const SizedBox(width: 4),
+                if (leading != null) ...[leading!, const SizedBox(width: 10)],
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: sans(19, w: FontWeight.w500, color: g.fg, height: 1.25),
+                      ),
+                      if (subtitle != null)
                         Text(
-                          title,
+                          subtitle!,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: sans(16, w: FontWeight.w600, color: g.fg, height: 1.25),
+                          style: sans(12, color: g.muted, height: 1.25),
                         ),
-                        if (subtitle != null)
-                          Text(
-                            subtitle!,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: sans(12, color: g.muted, height: 1.25),
-                          ),
-                      ],
-                    ),
+                    ],
                   ),
-                  ...actions,
-                  const SizedBox(width: 8),
-                ],
-              ),
+                ),
+                ...actions,
+                const SizedBox(width: 8),
+              ],
             ),
-            below ?? const Hairline(),
-            Expanded(child: body),
-          ],
-        ),
+          ),
+          ?below,
+          Expanded(child: TopFade(child: body)),
+        ],
       ),
+    );
+    return Scaffold(
+      body: light == null ? content : Ambient(colors: light!, child: content),
     );
   }
 }
 
-Future<T?> push<T>(BuildContext context, Widget page) =>
-    Navigator.of(context).push<T>(MaterialPageRoute(builder: (_) => page));
+Future<T?> push<T>(BuildContext context, Widget page) => Navigator.of(context).push<T>(GrowRoute(page));
 
 /// The banner above cached content, or the full error when there is nothing cached.
 List<Widget> queryState(Query q, {required Widget skeleton}) => [

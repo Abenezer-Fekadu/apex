@@ -73,6 +73,14 @@ void main() {
       'start': 9,
       'home': ['gone', 'recent'],
     });
-    expect([odd.accent, odd.start, ...odd.home], ['mono', 3, 'recent']);
+    expect([odd.accent, odd.start, ...odd.home], ['mono', 3, 'status', 'recent']);
+    // A look saved by 2.0 moves to the fluid style, but keeps what was picked on purpose.
+    final kept = Look.fromJson({
+      'card': 'fill',
+      'corners': 'soft',
+      'home': ['pinned', 'spend'],
+    });
+    expect([kept.card, kept.corners, ...kept.home], ['fill', 'round', 'status', 'projects', 'spend']);
+    expect(Look.fromJson(Look.classic.toJson()).card, 'line');
   });
 }

@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../core/theme.dart';
+import '../widgets/glow.dart';
 import '../widgets/page.dart';
 import '../widgets/panel.dart';
 import '../widgets/ui.dart';
@@ -28,6 +29,16 @@ class AppearanceScreen extends StatelessWidget {
         body: Body(
           children: [
             const _Sample(),
+            label('Style'),
+            Segments<String>(
+              options: const {'glow': 'Fluid', 'line': 'Classic'},
+              value: k.card == 'glow' ? 'glow' : (k.card == 'line' && k.corners == 'soft' ? 'line' : ''),
+              onTap: (v) => set(
+                v == 'glow'
+                    ? k.copy(card: 'glow', corners: 'round')
+                    : k.copy(card: Look.classic.card, corners: Look.classic.corners),
+              ),
+            ),
             label('Theme'),
             Segments<String>(
               options: const {'system': 'System', 'light': 'Light', 'dark': 'Dark'},
@@ -64,7 +75,7 @@ class AppearanceScreen extends StatelessWidget {
             ),
             label('Cards'),
             Segments<String>(
-              options: const {'line': 'Outlined', 'fill': 'Filled', 'raised': 'Raised'},
+              options: const {'glow': 'Glow', 'line': 'Outlined', 'fill': 'Filled', 'raised': 'Raised'},
               value: k.card,
               onTap: (v) => set(k.copy(card: v)),
             ),
@@ -161,10 +172,9 @@ class _Sample extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final g = context.g;
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 250),
-      padding: const EdgeInsets.all(16),
-      decoration: g.surface(),
+    return Glow(
+      color: pairOf('Sample').$1,
+      padding: const EdgeInsets.all(18),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

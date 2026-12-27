@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../core/api.dart';
 import '../core/theme.dart';
+import 'glow.dart';
 import 'motion.dart';
 
 export 'package:lucide_icons_flutter/lucide_icons.dart' show LucideIcons;
@@ -38,17 +39,22 @@ class _PressState extends State<Press> {
     label: widget.label,
     child: GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: widget.onTap,
+      onTap: widget.onTap == null
+          ? null
+          : () {
+              rememberPress(context);
+              widget.onTap!();
+            },
       onLongPress: widget.onLongPress,
       onTapDown: (_) => _set(true),
       onTapUp: (_) => _set(false),
       onTapCancel: () => _set(false),
       child: AnimatedScale(
-        scale: _down && !still(context) ? .975 : 1,
-        duration: Duration(milliseconds: _down ? 70 : 220),
-        curve: swift,
+        scale: _down && !still(context) ? .965 : 1,
+        duration: Duration(milliseconds: _down ? 90 : 420),
+        curve: _down ? swift : Curves.easeOutBack,
         child: AnimatedOpacity(
-          opacity: _down ? .7 : 1,
+          opacity: _down ? .82 : 1,
           duration: Duration(milliseconds: _down ? 40 : 200),
           child: widget.child,
         ),
@@ -268,7 +274,7 @@ class Section extends StatelessWidget {
         Expanded(
           child: Text(
             title,
-            style: sans(16, w: FontWeight.w600, color: context.g.fg),
+            style: sans(19, w: FontWeight.w500, color: context.g.fg),
           ),
         ),
         ?trailing,
@@ -371,6 +377,7 @@ class Badge2 extends StatelessWidget {
       decoration: BoxDecoration(
         color: color == null ? g.g200 : c.withValues(alpha: g.dark ? .16 : .1),
         borderRadius: BorderRadius.circular(99),
+        border: Border.all(color: color == null ? Colors.transparent : c.withValues(alpha: .22)),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -411,10 +418,10 @@ class StatusDot extends StatefulWidget {
 }
 
 class _StatusDotState extends State<StatusDot> with SingleTickerProviderStateMixin {
-  late final _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 900));
+  late final _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 1500));
   bool get _busy => const {'BUILDING', 'INITIALIZING', 'ANALYZING', 'DEPLOYING', 'UPLOADING'}.contains(widget.state);
   void _sync() {
-    if (_busy && !_c.isAnimating) _c.repeat(reverse: true);
+    if (_busy && !_c.isAnimating) _c.repeat();
     if (!_busy) {
       _c.stop();
       _c.value = 0;
@@ -441,14 +448,8 @@ class _StatusDotState extends State<StatusDot> with SingleTickerProviderStateMix
 
   @override
   Widget build(BuildContext context) {
-    final dot = FadeTransition(
-      opacity: Tween(begin: 1.0, end: .35).animate(_c),
-      child: Container(
-        width: 10,
-        height: 10,
-        decoration: BoxDecoration(shape: BoxShape.circle, color: stateColor(context.g, widget.state)),
-      ),
-    );
+    final c = stateColor(context.g, widget.state);
+    final dot = SizedBox.square(dimension: 10, child: CustomPaint(painter: _Pulse(_c, c)));
     if (!widget.label) return Semantics(label: stateLabel(widget.state), child: dot);
     return Row(
       mainAxisSize: MainAxisSize.min,
@@ -459,6 +460,26 @@ class _StatusDotState extends State<StatusDot> with SingleTickerProviderStateMix
       ],
     );
   }
+}
+
+/// A dot with a soft halo; while busy, rings spread out from it.
+class _Pulse extends CustomPainter {
+  _Pulse(this.t, this.color) : super(repaint: t);
+  final Animation<double> t;
+  final Color color;
+  @override
+  void paint(Canvas canvas, Size s) {
+    final o = s.center(Offset.zero);
+    if (t.value > 0) {
+      canvas.drawCircle(o, 5 + 7 * t.value, Paint()..color = color.withValues(alpha: .4 * (1 - t.value)));
+    } else {
+      canvas.drawCircle(o, 8, Paint()..color = color.withValues(alpha: .14));
+    }
+    canvas.drawCircle(o, 4.5, Paint()..color = color);
+  }
+
+  @override
+  bool shouldRepaint(_Pulse o) => o.color != color;
 }
 
 /// Team / user picture, falling back to Vercel-style generated gradients.
@@ -497,26 +518,34 @@ class Avatar extends StatelessWidget {
   }
 }
 
-/// A project's letter tile.
+/// A project's own shape and colours. In the other card styles it is a plain letter.
 class Tile extends StatelessWidget {
   const Tile(this.name, {super.key, this.size = 32});
   final String name;
   final double size;
   @override
-  Widget build(BuildContext context) => Container(
-    width: size,
-    height: size,
-    alignment: Alignment.center,
-    decoration: BoxDecoration(
-      shape: BoxShape.circle,
-      color: context.g.g100,
-      border: Border.all(color: context.g.border),
-    ),
-    child: Text(
-      name.isEmpty ? '?' : name[0].toUpperCase(),
-      style: sans(size * .42, w: FontWeight.w600, color: context.g.fg, height: 1, spacing: 0),
-    ),
-  );
+  Widget build(BuildContext context) {
+    final g = context.g, fluid = g.card == 'glow';
+    final letter = Center(
+      child: Text(
+        name.isEmpty ? '' : name[0].toUpperCase(),
+        style: sans(size * .4, w: FontWeight.w600, color: fluid ? Colors.white : g.fg, height: 1, spacing: 0),
+      ),
+    );
+    return SizedBox.square(
+      dimension: size,
+      child: fluid
+          ? CustomPaint(painter: BlobPainter(pairOf(name), seedOf(name)), child: letter)
+          : DecoratedBox(
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: g.g100,
+                border: Border.all(color: g.border),
+              ),
+              child: letter,
+            ),
+    );
+  }
 }
 
 class GInput extends StatelessWidget {
@@ -858,7 +887,7 @@ class Skeleton extends StatefulWidget {
 }
 
 class _SkeletonState extends State<Skeleton> with SingleTickerProviderStateMixin {
-  late final _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 1000))..repeat(reverse: true);
+  late final _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 1500))..repeat();
   @override
   void dispose() {
     _c.dispose();
@@ -866,14 +895,24 @@ class _SkeletonState extends State<Skeleton> with SingleTickerProviderStateMixin
   }
 
   @override
-  Widget build(BuildContext context) => FadeTransition(
-    opacity: Tween(begin: 1.0, end: .45).animate(_c),
-    child: Container(
-      height: widget.height,
-      width: widget.width,
-      decoration: BoxDecoration(color: context.g.g200, borderRadius: BorderRadius.circular(widget.radius)),
-    ),
-  );
+  Widget build(BuildContext context) {
+    final g = context.g;
+    return AnimatedBuilder(
+      animation: _c,
+      builder: (_, _) => Container(
+        height: widget.height,
+        width: widget.width,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(widget.height > 40 ? g.radius : widget.radius),
+          gradient: LinearGradient(
+            begin: Alignment(-3 + 4 * _c.value, -.3),
+            end: Alignment(-1 + 4 * _c.value, .3),
+            colors: [g.g100, g.g300, g.g100],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class SkeletonList extends StatelessWidget {

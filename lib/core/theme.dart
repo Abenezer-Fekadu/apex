@@ -5,8 +5,8 @@ import 'package:material_ui/material_ui.dart';
 class Look {
   const Look({
     this.accent = 'mono',
-    this.card = 'line',
-    this.corners = 'soft',
+    this.card = 'glow',
+    this.corners = 'round',
     this.compact = false,
     this.projects = 'cards',
     this.start = 0,
@@ -19,21 +19,32 @@ class Look {
   /// Home cards to show, in order.
   final List<String> home;
 
-  static const homeCards = ['attention', 'numbers', 'building', 'pinned', 'activity', 'recent', 'spend'];
+  static const homeCards = ['status', 'attention', 'building', 'projects', 'numbers', 'activity', 'recent', 'spend'];
 
-  factory Look.fromJson(Map<String, dynamic> j) => Look(
-    accent: accents.containsKey(j['accent']) ? j['accent'] as String : 'mono',
-    card: '${j['card'] ?? 'line'}',
-    corners: '${j['corners'] ?? 'soft'}',
-    compact: j['compact'] == true,
-    projects: '${j['projects'] ?? 'cards'}',
-    start: ((j['start'] as num?) ?? 0).toInt().clamp(0, 3),
-    home: [
-      for (final h in (j['home'] as List?) ?? homeCards)
-        if (homeCards.contains(h)) '$h',
-    ],
-  );
+  /// The outlined look of version 2.0.
+  static const classic = Look(card: 'line', corners: 'soft');
+
+  factory Look.fromJson(Map<String, dynamic> j) {
+    // Saved by 2.0: its defaults become the fluid ones, anything the user picked stays.
+    final old = j['v'] == null;
+    final card = '${j['card'] ?? 'glow'}', corners = '${j['corners'] ?? 'round'}';
+    final home = [for (final h in (j['home'] as List?) ?? homeCards) h == 'pinned' ? 'projects' : '$h'];
+    return Look(
+      accent: accents.containsKey(j['accent']) ? j['accent'] as String : 'mono',
+      card: old && card == 'line' ? 'glow' : card,
+      corners: old && corners == 'soft' ? 'round' : corners,
+      compact: j['compact'] == true,
+      projects: '${j['projects'] ?? 'cards'}',
+      start: ((j['start'] as num?) ?? 0).toInt().clamp(0, 3),
+      home: [
+        if (old && !home.contains('status')) 'status',
+        for (final h in home)
+          if (homeCards.contains(h)) h,
+      ],
+    );
+  }
   Map<String, dynamic> toJson() => {
+    'v': 2,
     'accent': accent,
     'card': card,
     'corners': corners,
@@ -128,7 +139,7 @@ class Geist extends ThemeExtension<Geist> {
     accent: dark ? accents[k.accent]!.$3 : accents[k.accent]!.$2,
     radius: switch (k.corners) {
       'sharp' => 4,
-      'round' => 22,
+      'round' => 24,
       _ => 14,
     },
     card: k.card,
@@ -136,16 +147,30 @@ class Geist extends ThemeExtension<Geist> {
   );
 
   /// Corners for buttons and fields, in step with the cards.
-  double get r2 => radius >= 22 ? 99 : (radius * .72);
+  double get r2 => radius >= 24 ? 99 : (radius * .72);
   Color get onAccent => dark ? const Color(0xFF0A0A0A) : const Color(0xFFFFFFFF);
 
   BoxDecoration surface([Color? line]) => BoxDecoration(
     color: card == 'fill' ? g100 : bg1,
+    // Lit from above, like the coloured cards but without a colour.
+    gradient: card != 'glow'
+        ? null
+        : LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: dark ? const [Color(0xFF1C1C1E), Color(0xFF111112)] : const [Color(0xFFFFFFFF), Color(0xFFFCFCFD)],
+          ),
     borderRadius: BorderRadius.circular(radius),
     border: Border.all(
-      color: line ?? (card == 'line' ? border : (card == 'raised' ? border.withValues(alpha: .5) : g100)),
+      color:
+          line ??
+          (card == 'line'
+              ? border
+              : card == 'glow'
+              ? (dark ? const Color(0x14FFFFFF) : const Color(0x10000000))
+              : (card == 'raised' ? border.withValues(alpha: .5) : g100)),
     ),
-    boxShadow: card != 'raised'
+    boxShadow: card != 'raised' && (card != 'glow' || dark)
         ? null
         : [
             BoxShadow(

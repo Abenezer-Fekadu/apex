@@ -2,8 +2,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../core/theme.dart';
+import '../widgets/glow.dart';
 import '../widgets/page.dart';
 import '../widgets/ui.dart';
+import 'home.dart' show calm;
 
 const tokenPage = 'https://vercel.com/account/settings/tokens';
 
@@ -68,7 +70,12 @@ class LoginScreen extends StatelessWidget {
       ],
     );
     if (adding) return Screen(title: 'Add token', body: body);
-    return Scaffold(body: SafeArea(bottom: false, child: body));
+    return Scaffold(
+      body: Ambient(
+        colors: calm,
+        child: SafeArea(bottom: false, child: body),
+      ),
+    );
   }
 }
 

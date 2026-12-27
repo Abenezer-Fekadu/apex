@@ -6,6 +6,7 @@ import '../core/numbers.dart';
 import '../core/query.dart';
 import '../core/theme.dart';
 import '../widgets/charts.dart';
+import '../widgets/glow.dart';
 import '../widgets/motion.dart';
 import '../widgets/page.dart';
 import '../widgets/panel.dart';
@@ -53,7 +54,8 @@ class ProjectScreen extends StatelessWidget {
     builder: (context, p, q) => Screen(
       title: p?.name ?? name,
       subtitle: p?.domain,
-      leading: Hero(tag: 'tile:$id', child: Tile(p?.name ?? name, size: 28)),
+      leading: Tile(p?.name ?? name, size: 34),
+      light: pairOf(p?.name ?? name),
       actions: [
         ListenableBuilder(
           listenable: session,
@@ -151,79 +153,87 @@ class _Overview extends StatelessWidget {
                     : GButton('Deploy', kind: Kind.primary, onTap: () => deployBranch(context, p)),
               )
             else
-              GCard(
-                padding: EdgeInsets.zero,
+              Press(
                 onTap: () => push<void>(context, DeploymentScreen(id: d.id, seed: _named(d))),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              StatusDot(d.state),
-                              const SizedBox(width: 8),
-                              Expanded(
+                child: Glow(
+                  color: d.ready ? pairOf(p.name).$1 : stateColor(g, d.state),
+                  live: d.active,
+                  edge: d.state == 'ERROR' ? g.red : null,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                StatusDot(d.state),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    d.ready ? 'Live in production' : 'Production: ${stateLabel(d.state)}',
+                                    style: sans(13, color: g.muted),
+                                  ),
+                                ),
+                                Text(ago(d.created), style: sans(13, color: g.muted)),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            Text(
+                              p.domain ?? d.url,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: sans(18, w: FontWeight.w600, color: g.fg),
+                            ),
+                            if (d.commit != null)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 6),
                                 child: Text(
-                                  d.ready ? 'Live in production' : 'Production: ${stateLabel(d.state)}',
-                                  style: sans(13, color: g.muted),
+                                  d.commit!,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: sans(14, color: g.fg),
                                 ),
                               ),
-                              Text(ago(d.created), style: sans(13, color: g.muted)),
-                            ],
-                          ),
-                          const SizedBox(height: 10),
-                          Text(
-                            p.domain ?? d.url,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: sans(18, w: FontWeight.w600, color: g.fg),
-                          ),
-                          if (d.commit != null)
-                            Padding(
-                              padding: const EdgeInsets.only(top: 6),
-                              child: Text(
-                                d.commit!,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: sans(14, color: g.fg),
+                            if (d.branch != null)
+                              Padding(padding: const EdgeInsets.only(top: 4), child: GitLine(d, time: false)),
+                          ],
+                        ),
+                      ),
+                      const Hairline(),
+                      Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: GButton(
+                                'Visit',
+                                kind: Kind.primary,
+                                small: true,
+                                onTap: () => openUrl(context, p.domain ?? d.url),
                               ),
                             ),
-                          if (d.branch != null)
-                            Padding(padding: const EdgeInsets.only(top: 4), child: GitLine(d, time: false)),
-                        ],
-                      ),
-                    ),
-                    const Hairline(),
-                    Padding(
-                      padding: const EdgeInsets.all(12),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: GButton(
-                              'Visit',
-                              kind: Kind.primary,
-                              small: true,
-                              onTap: () => openUrl(context, p.domain ?? d.url),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: GButton('Redeploy', small: true, onTap: () => redeploy(context, _named(d))),
                             ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(child: GButton('Redeploy', small: true, onTap: () => redeploy(context, _named(d)))),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: GButton(
-                              'Rollback',
-                              small: true,
-                              onTap: previous == null ? null : () => promote(context, _named(previous), rollback: true),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: GButton(
+                                'Rollback',
+                                small: true,
+                                onTap: previous == null
+                                    ? null
+                                    : () => promote(context, _named(previous), rollback: true),
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             if (featureOn(p, 'webAnalytics')) ...[const SizedBox(height: 10), VisitorsCard(p)],
@@ -268,31 +278,42 @@ class _Overview extends StatelessWidget {
                   'Deployments',
                   (p) => DeploymentList(projectId: p.id, currentId: p.production?.id),
                 ),
+                const Color(0xFF9B6BFF),
               ),
               HubTile(
                 LucideIcons.keyRound,
                 'Variables',
                 'Per environment',
                 () => _open(context, p, 'Environment variables', (p) => EnvTab(project: p)),
+                const Color(0xFF9B6BFF),
               ),
               HubTile(
                 LucideIcons.layers,
                 'Environments',
                 custom == 0 ? 'Production, Preview' : '$custom custom',
                 () => push<void>(context, EnvironmentsScreen(p)),
+                const Color(0xFF9B6BFF),
               ),
-              HubTile(LucideIcons.flag, 'Flags', 'Turn features on', () => push<void>(context, FlagsScreen(p))),
+              HubTile(
+                LucideIcons.flag,
+                'Flags',
+                'Turn features on',
+                () => push<void>(context, FlagsScreen(p)),
+                const Color(0xFF9B6BFF),
+              ),
               HubTile(
                 LucideIcons.globe,
                 'Domains',
                 p.domain ?? 'None yet',
                 () => _open(context, p, 'Domains', (p) => ProjectDomainsTab(project: p)),
+                const Color(0xFF9B6BFF),
               ),
               HubTile(
                 LucideIcons.clock,
                 'Cron jobs',
                 crons.isEmpty ? 'None' : '${crons.length} scheduled',
                 () => _open(context, p, 'Cron jobs', CronsBody.new),
+                const Color(0xFF9B6BFF),
               ),
             ]),
             const Section('Protect and configure'),
@@ -302,21 +323,30 @@ class _Overview extends StatelessWidget {
                 'Firewall',
                 p.attackMode ? 'Attack mode on' : (security['firewallEnabled'] == true ? 'Rules on' : 'Rules and IPs'),
                 () => push<void>(context, FirewallScreen(p)),
+                const Color(0xFF22B07D),
               ),
               HubTile(
                 LucideIcons.lock,
                 'Protection',
                 sso ? 'Login required' : 'Open to anyone',
                 () => push<void>(context, ProjectSettingsScreen(p, tab: 'Security')),
+                const Color(0xFF22B07D),
               ),
               HubTile(
                 LucideIcons.settings2,
                 'Settings',
                 frameworkName(p.framework),
                 () => push<void>(context, ProjectSettingsScreen(p)),
+                const Color(0xFF22B07D),
               ),
               if (p.link != null)
-                HubTile(LucideIcons.gitBranch, 'Deploy a branch', p.repo ?? '', () => deployBranch(context, p)),
+                HubTile(
+                  LucideIcons.gitBranch,
+                  'Deploy a branch',
+                  p.repo ?? '',
+                  () => deployBranch(context, p),
+                  const Color(0xFF22B07D),
+                ),
             ]),
             const Section('Recent deployments'),
             ...queryState(list, skeleton: const SkeletonList(count: 3, height: 68)),
@@ -353,7 +383,8 @@ class _Overview extends StatelessWidget {
 }
 
 class HubTile {
-  const HubTile(this.icon, this.title, this.note, this.onTap);
+  const HubTile(this.icon, this.title, this.note, this.onTap, [this.tint = const Color(0xFF3B9EFF)]);
+  final Color tint;
   final IconData icon;
   final String title, note;
   final VoidCallback onTap;
@@ -374,7 +405,7 @@ class HubGrid extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(t.icon, size: 20, color: g.accent),
+              HubIcon(t.icon, t.tint),
               SizedBox(height: g.compact ? 8 : 14),
               Text(
                 t.title,

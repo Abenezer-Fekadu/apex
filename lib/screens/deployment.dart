@@ -6,6 +6,7 @@ import '../core/format.dart';
 import '../core/numbers.dart';
 import '../core/query.dart';
 import '../core/theme.dart';
+import '../widgets/glow.dart';
 import '../widgets/motion.dart';
 import '../widgets/page.dart';
 import '../widgets/panel.dart';
@@ -115,6 +116,7 @@ class _DeploymentScreenState extends State<DeploymentScreen> {
       return Screen(
         title: d?.name.isNotEmpty == true ? d!.name : 'Deployment',
         subtitle: d == null ? null : [d.environment, if (d.shortSha.isNotEmpty) d.shortSha].join('  ·  '),
+        light: d == null ? null : (stateColor(context.g, d.state), pairOf(d.name).$1),
         actions: [if (d != null) IconBtn(LucideIcons.ellipsis, label: 'More actions', onTap: () => _more(context, d))],
         below: GTabs(tabs: _tabs, index: _tab, onTap: (i) => setState(() => _tab = i)),
         body: d == null
@@ -401,7 +403,11 @@ class _Progress extends StatelessWidget {
         ],
       ),
     );
-    return GCard(
+    return Glow(
+      color: stateColor(g, d.state),
+      live: d.active,
+      edge: bad && d.state != 'CANCELED' ? g.red : null,
+      padding: const EdgeInsets.all(18),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

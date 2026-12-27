@@ -75,21 +75,44 @@ class SettingsTab extends StatelessWidget {
             NavRow(
               LucideIcons.globe,
               'Domains',
+              tint: const Color(0xFF3B9EFF),
               subtitle: 'DNS records and new domains',
               onTap: () => push<void>(context, Screen(title: 'Domains', subtitle: s.name, body: const DomainsTab())),
             ),
-            NavRow(LucideIcons.receipt, 'Usage and billing', onTap: () => push<void>(context, const BillingScreen())),
+            NavRow(
+              LucideIcons.receipt,
+              'Usage and billing',
+              tint: const Color(0xFF22B07D),
+              onTap: () => push<void>(context, const BillingScreen()),
+            ),
             if (s.id != null)
               NavRow(
                 LucideIcons.keyRound,
                 'Shared variables',
+                tint: const Color(0xFFFF9F1C),
                 subtitle: 'Used by several projects',
                 onTap: () => push<void>(context, const SharedEnvScreen()),
               ),
-            NavRow(LucideIcons.blocks, 'Integrations', onTap: () => push<void>(context, const IntegrationsScreen())),
+            NavRow(
+              LucideIcons.blocks,
+              'Integrations',
+              tint: const Color(0xFF9B6BFF),
+              onTap: () => push<void>(context, const IntegrationsScreen()),
+            ),
             if (s.id != null)
-              NavRow(LucideIcons.webhook, 'Webhooks', onTap: () => push<void>(context, const WebhooksScreen())),
-            if (s.id != null) NavRow(LucideIcons.users, 'Members', onTap: () => push<void>(context, MembersScreen(s))),
+              NavRow(
+                LucideIcons.webhook,
+                'Webhooks',
+                tint: const Color(0xFFFF6FA8),
+                onTap: () => push<void>(context, const WebhooksScreen()),
+              ),
+            if (s.id != null)
+              NavRow(
+                LucideIcons.users,
+                'Members',
+                tint: const Color(0xFF14B8E6),
+                onTap: () => push<void>(context, MembersScreen(s)),
+              ),
           ],
         ),
         const Section('App'),
@@ -98,12 +121,14 @@ class SettingsTab extends StatelessWidget {
             NavRow(
               LucideIcons.palette,
               'Appearance',
+              tint: const Color(0xFFFF6FA8),
               subtitle: 'Theme, accent, cards and Home layout',
               onTap: () => push<void>(context, const AppearanceScreen()),
             ),
             NavRow(
               LucideIcons.bell,
               'Notifications and widgets',
+              tint: const Color(0xFFFF9F1C),
               onTap: () => push<void>(context, const NotificationsScreen()),
             ),
           ],

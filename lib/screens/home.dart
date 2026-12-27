@@ -1,3 +1,4 @@
+import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/format.dart';
@@ -5,6 +6,7 @@ import '../core/numbers.dart';
 import '../core/query.dart';
 import '../core/theme.dart';
 import '../widgets/charts.dart';
+import '../widgets/glow.dart';
 import '../widgets/motion.dart';
 import '../widgets/page.dart';
 import '../widgets/ui.dart';
@@ -15,14 +17,31 @@ import 'new_project.dart';
 import 'projects.dart';
 
 const homeNames = {
+  'status': ('Status', 'One look at whether everything is fine'),
   'attention': ('Needs attention', 'Failed production builds, paused projects, attacks'),
   'numbers': ('Last 24 hours', 'Deployments, failures and build time'),
   'building': ('Building now', 'Live progress of running builds'),
-  'pinned': ('Pinned projects', 'Projects you pinned from their page'),
+  'projects': ('Projects', 'Swipe through them, pinned ones first'),
   'activity': ('Deployment activity', 'Two weeks of deployments as a chart'),
   'recent': ('Recent deployments', 'The latest across all projects'),
   'spend': ('This month', 'What your usage adds up to'),
 };
+
+/// Colours of the light behind the tabs. Home sets them from the state of the scope.
+final mood = ValueNotifier<(Color, Color)>(calm);
+const calm = (Color(0xFF2DD4A7), Color(0xFF5B6CFF));
+const busyMood = (Color(0xFFFFB224), Color(0xFFFF6FA8));
+const badMood = (Color(0xFFFF5D5D), Color(0xFFFF9F1C));
+
+/// Newest production build of each project that ended in an error. An older failure is already fixed.
+List<Deployment> brokenIn(List<Deployment> all) {
+  final seen = <String>{};
+  return [
+    for (final d in all)
+      if (d.production && !d.active && d.state != 'CANCELED' && seen.add(d.projectId ?? d.name) && d.state == 'ERROR')
+        d,
+  ];
+}
 
 /// The state of everything in this scope at a glance. Cards and their order are the user's choice.
 class HomeTab extends StatefulWidget {
@@ -152,21 +171,17 @@ class _HomeTabState extends State<HomeTab> {
             );
           }
         }
-        // Only the newest production build per project counts; an old failure is already fixed.
-        final seen = <String>{};
-        for (final d in all.where((d) => d.production && !d.active && d.state != 'CANCELED')) {
-          if (seen.add(d.projectId ?? d.name) && d.state == 'ERROR') {
-            rows.add(
-              _alert(
-                context,
-                LucideIcons.circleX,
-                g.red,
-                '${d.name} failed in production',
-                '${d.commit ?? d.url}, ${ago(d.created)}',
-                () => open(d),
-              ),
-            );
-          }
+        for (final d in brokenIn(all)) {
+          rows.add(
+            _alert(
+              context,
+              LucideIcons.circleX,
+              g.red,
+              '${d.name} failed in production',
+              '${d.commit ?? d.url}, ${ago(d.created)}',
+              () => open(d),
+            ),
+          );
         }
         final left = session.account!.expiresAt == null ? null : (session.account!.expiresAt! - now) / 86400000;
         if (left != null && left < 14) {
@@ -182,6 +197,7 @@ class _HomeTabState extends State<HomeTab> {
           );
         }
         if (rows.isEmpty) {
+          if (session.look.home.contains('status')) return const [];
           return [
             GCard(
               child: Row(
@@ -240,18 +256,59 @@ class _HomeTabState extends State<HomeTab> {
             child: Column(
               children: [
                 const Section('Building now'),
-                GList(children: [for (final d in busy) DeploymentRow(d, showProject: true, onTap: () => open(d))]),
+                for (final d in busy)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: _Building(d, typical: _typical(all, d), onTap: () => open(d)),
+                  ),
               ],
             ),
           ),
         ];
-      case 'pinned':
-        final pins = session.pins;
-        final list = projects.where((p) => pins.contains(p.id)).toList();
-        if (list.isEmpty) return const [];
+      case 'status':
+        final bad = brokenIn(all), busy = all.where((d) => d.active).length;
+        final off = projects.where((p) => p.paused || p.attackMode).length;
+        final colors = bad.isNotEmpty ? badMood : (busy > 0 ? busyMood : calm);
+        if (mood.value != colors) {
+          SchedulerBinding.instance.addPostFrameCallback((_) => mood.value = colors);
+        }
+        final week = all.where((d) => d.created >= now - 7 * 86400000).length;
         return [
-          const Section('Pinned'),
-          GList(children: [for (final p in list) ProjectRow(p)]),
+          _Status(
+            colors: colors,
+            busy: busy > 0,
+            icon: bad.isNotEmpty ? LucideIcons.x : (busy > 0 ? LucideIcons.hammer : LucideIcons.check),
+            title: bad.isNotEmpty
+                ? (bad.length == 1 ? '${bad.first.name} is failing' : '${bad.length} projects are failing')
+                : busy > 0
+                ? '${count(busy, 'build')} running'
+                : off > 0
+                ? '${count(off, 'project')} to check'
+                : 'Everything is live',
+            note:
+                '${count(projects.length, 'project')}, ${count(week, 'deployment')}'
+                '${q.hasMore && week == all.length ? ' or more' : ''} this week',
+          ),
+        ];
+      case 'projects':
+        if (projects.isEmpty) return const [];
+        final pins = session.pins;
+        final list = [...projects.where((p) => pins.contains(p.id)), ...projects.where((p) => !pins.contains(p.id))];
+        return [
+          Section(
+            'Projects',
+            trailing: Press(
+              onTap: () => widget.openTab(1),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Text('View all', style: sans(13, color: g.muted)),
+              ),
+            ),
+          ),
+          _Carousel([
+            for (final p in list.take(8))
+              ProjectCard(p, history: all.where((d) => d.projectId == p.id).take(10).toList()),
+          ]),
         ];
       case 'activity':
         if (all.length < 2) return const [];
@@ -335,6 +392,16 @@ class _HomeTabState extends State<HomeTab> {
     return const [];
   }
 
+  /// How long this project's builds usually take, to pace the progress line.
+  num _typical(List<Deployment> all, Deployment d) {
+    final t = [
+      for (final o in all)
+        if (o.projectId == d.projectId && o.ready && o.readyAt != null && o.buildingAt != null)
+          o.readyAt! - o.buildingAt!,
+    ]..sort();
+    return t.isEmpty ? 60000 : t[t.length ~/ 2];
+  }
+
   Widget _alert(BuildContext context, IconData icon, Color c, String title, String note, VoidCallback onTap) => Row2(
     title,
     subtitle: note,
@@ -342,4 +409,218 @@ class _HomeTabState extends State<HomeTab> {
     trailing: Icon(LucideIcons.chevronRight, size: 17, color: context.g.g700),
     onTap: onTap,
   );
+}
+
+class _Status extends StatelessWidget {
+  const _Status({
+    required this.colors,
+    required this.busy,
+    required this.icon,
+    required this.title,
+    required this.note,
+  });
+  final (Color, Color) colors;
+  final bool busy;
+  final IconData icon;
+  final String title, note;
+  @override
+  Widget build(BuildContext context) {
+    final g = context.g, quick = Duration(milliseconds: still(context) ? 0 : 450);
+    return Padding(
+      padding: const EdgeInsets.only(top: 4, bottom: 24),
+      child: Row(
+        children: [
+          Pulse(
+            colors: colors,
+            busy: busy,
+            child: AnimatedSwitcher(
+              duration: quick,
+              switchInCurve: Curves.easeOutBack,
+              transitionBuilder: (c, a) => ScaleTransition(scale: a, child: c),
+              child: Icon(icon, key: ValueKey(icon), size: 26, color: Colors.white),
+            ),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: AnimatedSwitcher(
+              duration: quick,
+              layoutBuilder: (now, before) => Stack(alignment: Alignment.centerLeft, children: [...before, ?now]),
+              child: Column(
+                key: ValueKey(title),
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: sans(26, w: FontWeight.w500, color: g.fg, height: 1.12),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(note, style: sans(14, color: g.muted)),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A running build. The line follows the usual build time and never claims to be finished.
+class _Building extends StatelessWidget {
+  const _Building(this.d, {required this.typical, required this.onTap});
+  final Deployment d;
+  final num typical;
+  final VoidCallback onTap;
+  @override
+  Widget build(BuildContext context) {
+    final g = context.g, c = pairOf(d.name);
+    final past = d.buildingAt == null ? 0 : DateTime.now().millisecondsSinceEpoch - d.buildingAt!;
+    final done = d.buildingAt == null ? .02 : (past / (past + typical * .6)).clamp(.04, .95).toDouble();
+    return Press(
+      onTap: onTap,
+      child: Glow(
+        color: c.$1,
+        live: true,
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Tile(d.name, size: 40),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        d.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: sans(15, w: FontWeight.w500, color: g.fg),
+                      ),
+                      Text(
+                        [d.name, ?d.branch].join('  ·  '),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: sans(13, color: g.muted),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Text(stateLabel(d.state), style: sans(13, color: g.muted)),
+              ],
+            ),
+            const SizedBox(height: 16),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(9),
+              child: SizedBox(
+                height: 6,
+                child: ColoredBox(
+                  color: g.g200,
+                  child: TweenAnimationBuilder<double>(
+                    tween: Tween(begin: 0, end: done),
+                    duration: Duration(milliseconds: still(context) ? 0 : 1400),
+                    curve: swift,
+                    builder: (_, v, _) => FractionallySizedBox(
+                      alignment: Alignment.centerLeft,
+                      widthFactor: v,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(9),
+                          gradient: LinearGradient(colors: [c.$1, c.$2]),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Cards to swipe through. The one in front is full size and the next one peeks in.
+class _Carousel extends StatefulWidget {
+  const _Carousel(this.cards);
+  final List<Widget> cards;
+  @override
+  State<_Carousel> createState() => _CarouselState();
+}
+
+class _CarouselState extends State<_Carousel> {
+  final _c = PageController(viewportFraction: .9);
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final g = context.g, n = widget.cards.length;
+    if (n == 1) return widget.cards.first;
+    double at() => _c.hasClients && _c.position.haveDimensions ? _c.page ?? 0 : 0;
+    return Column(
+      children: [
+        SizedBox(
+          height: 152 * MediaQuery.textScalerOf(context).scale(14) / 14,
+          child: PageView.builder(
+            controller: _c,
+            padEnds: false,
+            clipBehavior: Clip.none,
+            itemCount: n,
+            itemBuilder: (_, i) => AnimatedBuilder(
+              animation: _c,
+              builder: (_, child) {
+                final away = (i - at()).abs().clamp(0.0, 1.0);
+                return Transform.scale(
+                  scale: 1 - away * .06,
+                  alignment: Alignment.centerLeft,
+                  child: Opacity(opacity: 1 - away * .35, child: child),
+                );
+              },
+              child: Align(
+                alignment: Alignment.topCenter,
+                child: Padding(padding: const EdgeInsets.only(right: 12), child: widget.cards[i]),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        ExcludeSemantics(
+          child: AnimatedBuilder(
+            animation: _c,
+            builder: (_, _) => Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                for (var i = 0; i < n; i++)
+                  Builder(
+                    builder: (_) {
+                      final near = 1 - (i - at()).abs().clamp(0.0, 1.0);
+                      return Container(
+                        width: 6 + 14 * near,
+                        height: 6,
+                        margin: const EdgeInsets.symmetric(horizontal: 3),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(9),
+                          color: Color.lerp(g.g300, g.fg, near),
+                        ),
+                      );
+                    },
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
 }

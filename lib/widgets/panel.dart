@@ -4,6 +4,7 @@ import '../core/api.dart';
 import '../core/query.dart';
 import '../core/theme.dart';
 import 'page.dart';
+import 'glow.dart';
 import 'ui.dart';
 
 /// Time ranges for charts, with the bucket each is drawn in.
@@ -130,7 +131,8 @@ Future<void> act(BuildContext context, Future<Object?> Function() run, {String d
 
 /// A row that opens another screen.
 class NavRow extends StatelessWidget {
-  const NavRow(this.icon, this.title, {super.key, this.subtitle, this.trailing, required this.onTap});
+  const NavRow(this.icon, this.title, {super.key, this.subtitle, this.trailing, required this.onTap, this.tint});
+  final Color? tint;
   final IconData icon;
   final String title;
   final String? subtitle;
@@ -142,7 +144,7 @@ class NavRow extends StatelessWidget {
     return Row2(
       title,
       subtitle: subtitle,
-      leading: Icon(icon, size: 19, color: g.muted),
+      leading: tint != null && g.card == 'glow' ? HubIcon(icon, tint!) : Icon(icon, size: 19, color: g.muted),
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
