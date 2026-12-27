@@ -13,7 +13,7 @@ import 'api.dart';
 import 'session.dart';
 
 /// Kept equal to the version in pubspec.yaml (a test checks it).
-const appVersion = '1.1.1';
+const appVersion = '2.0.0';
 
 const updateRepo = String.fromEnvironment('UPDATE_REPO', defaultValue: 'Abenezer-Fekadu/apex');
 const _updateApi = String.fromEnvironment('UPDATE_API', defaultValue: 'https://api.github.com');
@@ -74,6 +74,29 @@ class AndroidInstaller implements Installer {
   Future<bool> metered() async => await _channel.invokeMethod<bool>('metered') ?? true;
   @override
   Future<void> install(String path) => _channel.invokeMethod('install', path);
+}
+
+/// The latest published version when it is newer than this one. Used from the background, where nothing is downloaded.
+Future<String?> newerVersion(SecretStore store) async {
+  final http.Response r;
+  try {
+    final token = await store.read();
+    r = await http
+        .get(
+          Uri.parse('$_updateApi/repos/$updateRepo/releases?per_page=20'),
+          headers: {
+            'Accept': 'application/vnd.github+json',
+            'User-Agent': 'apex-app',
+            if (token != null) 'Authorization': 'Bearer $token',
+          },
+        )
+        .timeout(const Duration(seconds: 20));
+  } on Exception {
+    return null;
+  }
+  if (r.statusCode != 200) return null;
+  final found = Release.newest(jsonDecode(utf8.decode(r.bodyBytes)) as List, 'arm64-v8a');
+  return found != null && compareVersions(found.version, appVersion) > 0 ? found.version : null;
 }
 
 enum UpdateState { idle, needsToken, checking, available, downloading, ready, installing }

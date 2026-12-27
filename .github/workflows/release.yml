@@ -1,12 +1,16 @@
-# Run from the Actions tab. Publishes the version in pubspec.yaml; installed apps then update to it.
+# Publishes the version in pubspec.yaml whenever a push to main changes it; installed apps then update to it.
+# Can also be run from the Actions tab.
 # Needs the ANDROID_SIGNING secret (see README).
 name: Release
 on:
+  push:
+    branches: [main]
+    paths: [pubspec.yaml]
   workflow_dispatch:
     inputs:
       notes:
         description: What changed
-        required: true
+        required: false
 permissions:
   contents: write
 concurrency: release
@@ -16,23 +20,47 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
+      - name: Decide whether to release
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNING: ${{ secrets.ANDROID_SIGNING }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          version=$(sed -n 's/^version: *\([^+]*\).*/\1/p' pubspec.yaml)
+          if [ -z "$SIGNING" ]; then
+            if [ "$EVENT" = push ]; then
+              echo "::warning::Not released: add the ANDROID_SIGNING secret (see README)."
+            else
+              echo "::error::Add the ANDROID_SIGNING secret first (see README)."; exit 1
+            fi
+          elif [ "$EVENT" = push ] && gh release view "v$version" >/dev/null 2>&1; then
+            echo "v$version is already released."
+          else
+            echo "go=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/setup-java@v6
+        if: steps.check.outputs.go
         with:
           distribution: temurin
           java-version: 17
       - name: Restore the signing key
+        if: steps.check.outputs.go
         env:
           SIGNING: ${{ secrets.ANDROID_SIGNING }}
         run: |
-          [ -n "$SIGNING" ] || { echo "::error::Add the ANDROID_SIGNING secret first (see README)."; exit 1; }
           echo "$SIGNING" | base64 -di | tar -xz -C android
       - name: Install Flutter
+        if: steps.check.outputs.go
         run: |
           git clone --quiet --depth 1 --branch 3.50.4 https://github.com/flutter/flutter "$RUNNER_TEMP/flutter"
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
       - run: flutter pub get
+        if: steps.check.outputs.go
       - name: Test, build and publish
+        if: steps.check.outputs.go
         env:
           GH_TOKEN: ${{ github.token }}
           NOTES: ${{ inputs.notes }}
-        run: tool/release.sh "$NOTES"
+          COMMIT: ${{ github.event.head_commit.message }}
+        run: tool/release.sh "${NOTES:-${COMMIT:-Improvements}}"

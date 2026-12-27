@@ -5,10 +5,13 @@ import '../core/format.dart';
 import '../core/query.dart';
 import '../core/session.dart';
 import '../core/theme.dart';
+import '../core/watcher.dart';
+import 'motion.dart';
 import 'ui.dart';
 
 /// Set once in main() (and by tests).
 late Session session;
+late Watcher watcher;
 
 /// Owns a query for as long as it is on screen.
 class Watch<Q extends Query> extends StatefulWidget {
@@ -37,29 +40,48 @@ class _WatchState<Q extends Query> extends State<Watch<Q>> {
   Widget build(BuildContext context) => ListenableBuilder(listenable: q, builder: (c, _) => widget.builder(c, q));
 }
 
-/// Standard scrolling body: pull to refresh, page gutter, optional load-more.
-class Body extends StatelessWidget {
+/// Standard scrolling body: pull to refresh, page gutter, optional load-more, and content that settles in.
+class Body extends StatefulWidget {
   const Body({super.key, required this.children, this.onRefresh, this.onEnd, this.storageKey, this.top = 16});
   final List<Widget> children;
   final Future<void> Function()? onRefresh;
   final VoidCallback? onEnd;
   final String? storageKey;
   final double top;
+  @override
+  State<Body> createState() => _BodyState();
+}
+
+class _BodyState extends State<Body> {
+  /// Only rows that appear right after content arrives animate, not every row scrolled into view.
+  DateTime _fresh = DateTime.now();
+
+  @override
+  void didUpdateWidget(Body old) {
+    super.didUpdateWidget(old);
+    if (old.children.length < 6 && widget.children.length != old.children.length) _fresh = DateTime.now();
+  }
 
   @override
   Widget build(BuildContext context) {
     final g = context.g;
-    Widget list = ListView(
-      key: storageKey == null ? null : PageStorageKey(storageKey),
+    Widget list = ListView.builder(
+      key: widget.storageKey == null ? null : PageStorageKey(widget.storageKey),
       physics: const AlwaysScrollableScrollPhysics(),
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-      padding: EdgeInsets.fromLTRB(gutter, top, gutter, 32 + MediaQuery.paddingOf(context).bottom),
-      children: children,
+      padding: EdgeInsets.fromLTRB(gutter, widget.top, gutter, 32 + MediaQuery.paddingOf(context).bottom),
+      itemCount: widget.children.length,
+      itemBuilder: (_, i) => Reveal(
+        key: widget.children[i].key,
+        index: i,
+        play: DateTime.now().difference(_fresh).inMilliseconds < 400,
+        child: widget.children[i],
+      ),
     );
-    if (onEnd != null) {
+    if (widget.onEnd != null) {
       list = NotificationListener<ScrollNotification>(
         onNotification: (n) {
-          if (n.depth == 0 && n.metrics.extentAfter < 500) onEnd!();
+          if (n.depth == 0 && n.metrics.extentAfter < 500) widget.onEnd!();
           return false;
         },
         child: list,
@@ -69,9 +91,15 @@ class Body extends StatelessWidget {
     list = Center(
       child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 760), child: list),
     );
-    return onRefresh == null
+    return widget.onRefresh == null
         ? list
-        : RefreshIndicator(color: g.fg, backgroundColor: g.g200, strokeWidth: 2, onRefresh: onRefresh!, child: list);
+        : RefreshIndicator(
+            color: g.fg,
+            backgroundColor: g.g200,
+            strokeWidth: 2,
+            onRefresh: widget.onRefresh!,
+            child: list,
+          );
   }
 }
 
@@ -84,12 +112,13 @@ class Screen extends StatelessWidget {
     this.actions = const [],
     this.below,
     this.subtitle,
+    this.leading,
   });
   final String title;
   final String? subtitle;
   final Widget body;
   final List<Widget> actions;
-  final Widget? below;
+  final Widget? below, leading;
   @override
   Widget build(BuildContext context) {
     final g = context.g;
@@ -105,6 +134,7 @@ class Screen extends StatelessWidget {
                   const SizedBox(width: 4),
                   IconBtn(LucideIcons.arrowLeft, label: 'Back', onTap: () => Navigator.maybePop(context)),
                   const SizedBox(width: 4),
+                  if (leading != null) ...[leading!, const SizedBox(width: 10)],
                   Expanded(
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,
@@ -190,7 +220,7 @@ class DeploymentRow extends StatelessWidget {
     return Press(
       onTap: onTap,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        padding: EdgeInsets.symmetric(horizontal: 16, vertical: g.compact ? 9 : 14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [

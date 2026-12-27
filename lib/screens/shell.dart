@@ -1,12 +1,14 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/theme.dart';
+import '../widgets/motion.dart';
 import '../widgets/page.dart';
 import '../widgets/ui.dart';
 import '../widgets/updates.dart';
 import 'activity.dart';
 import 'deployments.dart';
-import 'domains.dart';
+import 'home.dart';
 import 'login.dart';
 import 'projects.dart';
 import 'settings.dart';
@@ -18,22 +20,28 @@ class Shell extends StatefulWidget {
 }
 
 class _ShellState extends State<Shell> {
-  int _i = 0;
+  late int _i = session.look.start;
   static const _tabs = [
+    (LucideIcons.house, 'Home'),
     (LucideIcons.layoutGrid, 'Projects'),
-    (LucideIcons.rocket, 'Deployments'),
+    (LucideIcons.rocket, 'Deploys'),
     (LucideIcons.activity, 'Activity'),
-    (LucideIcons.globe, 'Domains'),
-    (LucideIcons.settings, 'Settings'),
+    (LucideIcons.menu, 'More'),
   ];
+
+  void _go(int i) {
+    if (i == _i) return;
+    HapticFeedback.selectionClick();
+    setState(() => _i = i);
+  }
 
   @override
   Widget build(BuildContext context) {
-    final g = context.g;
+    final g = context.g, home = session.look.start;
     return PopScope(
-      canPop: _i == 0,
+      canPop: _i == home,
       onPopInvokedWithResult: (did, _) {
-        if (!did) setState(() => _i = 0);
+        if (!did) _go(home);
       },
       child: Scaffold(
         body: SafeArea(
@@ -41,15 +49,19 @@ class _ShellState extends State<Shell> {
           child: Column(
             children: [
               const _Header(),
-              const Hairline(),
               Expanded(
-                child: switch (_i) {
-                  0 => const ProjectsTab(),
-                  1 => const DeploymentsTab(),
-                  2 => const ActivityTab(),
-                  3 => const DomainsTab(),
-                  _ => const SettingsTab(),
-                },
+                child: Swap(
+                  child: KeyedSubtree(
+                    key: ValueKey(_i),
+                    child: switch (_i) {
+                      0 => HomeTab(openTab: _go),
+                      1 => const ProjectsTab(),
+                      2 => const DeploymentsTab(),
+                      3 => const ActivityTab(),
+                      _ => const SettingsTab(),
+                    },
+                  ),
+                ),
               ),
               const UpdateBanner(),
             ],
@@ -63,32 +75,61 @@ class _ShellState extends State<Shell> {
           child: SafeArea(
             top: false,
             child: SizedBox(
-              height: 60,
-              child: Row(
-                children: [
-                  for (final (i, t) in _tabs.indexed)
-                    Expanded(
-                      child: Semantics(
-                        selected: i == _i,
-                        child: Press(
-                          onTap: () => setState(() => _i = i),
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Icon(t.$1, size: 20, color: i == _i ? g.fg : g.g700),
-                              const SizedBox(height: 4),
-                              Text(
-                                t.$2,
-                                maxLines: 1,
-                                textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.15),
-                                style: sans(11, w: FontWeight.w500, color: i == _i ? g.fg : g.g700, height: 1.2),
-                              ),
-                            ],
+              height: 64,
+              child: LayoutBuilder(
+                builder: (context, box) {
+                  final slot = box.maxWidth / _tabs.length;
+                  return Stack(
+                    children: [
+                      // The pill slides to the chosen tab.
+                      AnimatedPositioned(
+                        duration: Duration(milliseconds: still(context) ? 0 : 320),
+                        curve: Curves.easeOutBack,
+                        left: slot * _i + (slot - 52) / 2,
+                        top: 7,
+                        width: 52,
+                        height: 30,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: g.accent.withValues(alpha: g.dark ? .16 : .09),
+                            borderRadius: BorderRadius.circular(99),
                           ),
                         ),
                       ),
-                    ),
-                ],
+                      Row(
+                        children: [
+                          for (final (i, t) in _tabs.indexed)
+                            Expanded(
+                              child: Semantics(
+                                selected: i == _i,
+                                child: Press(
+                                  onTap: () => _go(i),
+                                  child: Column(
+                                    children: [
+                                      const SizedBox(height: 12),
+                                      Icon(t.$1, size: 20, color: i == _i ? g.accent : g.g700),
+                                      const SizedBox(height: 8),
+                                      Text(
+                                        t.$2,
+                                        maxLines: 1,
+                                        textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.15),
+                                        style: sans(
+                                          11,
+                                          w: FontWeight.w500,
+                                          color: i == _i ? g.fg : g.g700,
+                                          height: 1.2,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
+                  );
+                },
               ),
             ),
           ),

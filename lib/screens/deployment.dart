@@ -3,10 +3,14 @@ import 'package:share_plus/share_plus.dart';
 
 import '../core/api.dart';
 import '../core/format.dart';
+import '../core/numbers.dart';
 import '../core/query.dart';
 import '../core/theme.dart';
+import '../widgets/motion.dart';
 import '../widgets/page.dart';
+import '../widgets/panel.dart';
 import '../widgets/ui.dart';
+import 'files.dart';
 import 'logs.dart';
 import 'project.dart';
 
@@ -81,17 +85,24 @@ Future<bool> promote(BuildContext context, Deployment d, {required bool rollback
   return ok;
 }
 
-class DeploymentScreen extends StatelessWidget {
+class DeploymentScreen extends StatefulWidget {
   const DeploymentScreen({super.key, required this.id, this.seed});
   final String id;
 
   /// What the list already knew, shown until the full record arrives.
   final Deployment? seed;
+  @override
+  State<DeploymentScreen> createState() => _DeploymentScreenState();
+}
+
+class _DeploymentScreenState extends State<DeploymentScreen> {
+  int _tab = 0;
+  static const _tabs = ['Overview', 'Build', 'Runtime', 'Resources', 'Files'];
 
   @override
   Widget build(BuildContext context) => Watch<Query<Json>>(
     create: () {
-      final api = session.api!;
+      final api = session.api!, id = widget.id;
       return Query<Json>(
         session.cache,
         'deployment:$id',
@@ -100,56 +111,46 @@ class DeploymentScreen extends StatelessWidget {
       );
     },
     builder: (context, q) {
-      final full = q.data == null ? null : Deployment(q.data!);
-      final d = full ?? seed;
+      final d = q.data == null ? widget.seed : Deployment(q.data!);
       return Screen(
         title: d?.name.isNotEmpty == true ? d!.name : 'Deployment',
         subtitle: d == null ? null : [d.environment, if (d.shortSha.isNotEmpty) d.shortSha].join('  ·  '),
         actions: [if (d != null) IconBtn(LucideIcons.ellipsis, label: 'More actions', onTap: () => _more(context, d))],
+        below: GTabs(tabs: _tabs, index: _tab, onTap: (i) => setState(() => _tab = i)),
         body: d == null
             ? Body(children: queryState(q, skeleton: const SkeletonList(count: 3)))
-            : _content(context, q, d),
+            : Swap(
+                child: KeyedSubtree(
+                  key: ValueKey(_tab),
+                  child: switch (_tab) {
+                    0 => _overview(context, q, d),
+                    1 => BuildLogs(id: d.id, active: d.active, full: true),
+                    2 =>
+                      d.ready && d.projectId != null
+                          ? RuntimeLogs(projectId: d.projectId!, deploymentId: d.id)
+                          : const Body(
+                              children: [
+                                Empty(
+                                  icon: LucideIcons.scrollText,
+                                  title: 'Nothing is running',
+                                  text: 'Runtime logs appear once this deployment is ready.',
+                                ),
+                              ],
+                            ),
+                    3 => _Resources(d, q),
+                    _ => FilesTab(d),
+                  },
+                ),
+              ),
       );
     },
   );
 
-  Widget _content(BuildContext context, Query<Json> q, Deployment d) {
+  Widget _overview(BuildContext context, Query<Json> q, Deployment d) {
     final g = context.g;
     final api = session.api!;
-    final domains = <Widget>[
-      const Section('Domains'),
-      GList(
-        children: [
-          for (final u in {...d.aliases, d.url}.where((u) => u.isNotEmpty))
-            Row2(
-              u,
-              titleStyle: sans(14, color: g.fg),
-              onTap: () => openUrl(context, u),
-              trailing: IconBtn(
-                LucideIcons.copy,
-                label: 'Copy $u',
-                size: 16,
-                color: g.muted,
-                onTap: () => copy(context, 'https://$u'),
-              ),
-            ),
-        ],
-      ),
-    ];
-    final logs = <Widget>[
-      Section(
-        'Build logs',
-        trailing: GButton(
-          'Runtime logs',
-          small: true,
-          icon: LucideIcons.scrollText,
-          onTap: d.projectId == null || !d.ready
-              ? null
-              : () => push<void>(context, RuntimeLogsScreen(projectId: d.projectId!, deployment: d)),
-        ),
-      ),
-      BuildLogs(id: d.id, active: d.active),
-    ];
+    final hosts = {...d.aliases, d.url}.where((u) => u.isNotEmpty).toList();
+    final failed = d.state == 'ERROR';
     return Body(
       onRefresh: q.refresh,
       children: [
@@ -158,11 +159,8 @@ class DeploymentScreen extends StatelessWidget {
             padding: const EdgeInsets.only(bottom: 12),
             child: ErrorNote(q.error!, onRetry: q.refresh),
           ),
-        if (d.error != null)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: Note(d.error!, color: g.red, icon: LucideIcons.circleX),
-          ),
+        _Progress(d),
+        const SizedBox(height: 12),
         Row(
           children: [
             if (d.active)
@@ -202,38 +200,102 @@ class DeploymentScreen extends StatelessWidget {
             ],
           ],
         ),
-        const SizedBox(height: 16),
+        // A failed or running build is about its logs, so they come first.
+        if (failed || d.active) ...[const Section('Build logs'), BuildLogs(id: d.id, active: d.active, title: d.url)],
+        const Section('Source'),
         GCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              KV(
-                'Status',
-                Row(
-                  children: [
-                    StatusDot(d.state, label: true),
-                    if (d.substate != null) ...[const SizedBox(width: 8), Badge2(stateLabel(d.substate!))],
-                  ],
-                ),
-              ),
-              KV('Environment', Text(d.environment)),
-              KV('Created', Text('${ago(d.created)}${d.creator.isEmpty ? '' : ' by ${d.creator}'}')),
-              if (d.buildingAt != null && (d.readyAt != null || d.active))
-                KV('Duration', Text(duration((d.readyAt ?? DateTime.now().millisecondsSinceEpoch) - d.buildingAt!))),
-              if (d.branch != null) KV('Source', GitLine(d, time: false)),
               if (d.commit != null)
-                KV(
-                  '',
-                  Press(
-                    onTap: d.commitUrl == null ? null : () => openUrl(context, d.commitUrl!),
-                    child: Text('${d.shortSha}  ${d.commit}', maxLines: 3, overflow: TextOverflow.ellipsis),
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Text(
+                    d.commit!,
+                    style: sans(15, w: FontWeight.w500, color: g.fg),
                   ),
                 ),
+              if (d.branch != null) KV('Branch', GitLine(d, time: false)),
+              if (d.shortSha.isNotEmpty)
+                KV(
+                  'Commit',
+                  Press(
+                    onTap: d.commitUrl == null ? null : () => openUrl(context, d.commitUrl!),
+                    child: Text(d.shortSha, style: mono(13, color: d.commitUrl == null ? g.fg : g.blue)),
+                  ),
+                ),
+              if (d.pullRequestUrl != null)
+                KV(
+                  'Pull request',
+                  Press(
+                    onTap: () => openUrl(context, d.pullRequestUrl!),
+                    child: Text('#${d.pullRequest}', style: mono(13, color: g.blue)),
+                  ),
+                ),
+              if (d.source != null) KV('Started by', Text(d.source!)),
+              if (d.creator.isNotEmpty)
+                KV(
+                  'Person',
+                  Row(
+                    children: [
+                      Avatar(
+                        hash: d.j['creator'] is Map ? d.j['creator']['avatar'] as String? : null,
+                        seed: d.creator,
+                        size: 18,
+                      ),
+                      const SizedBox(width: 8),
+                      Flexible(child: Text(d.creator)),
+                    ],
+                  ),
+                ),
+              KV('Created', Text('${date(d.created)}, ${clock(d.created)}  (${ago(d.created)})')),
             ],
           ),
         ),
-        // A failed build is about its logs, so they come first.
-        if (d.state == 'ERROR') ...[...logs, ...domains] else ...[...domains, ...logs],
+        Section(
+          'Domains',
+          trailing: Text('${hosts.length}', style: sans(13, color: g.muted)),
+        ),
+        GList(
+          children: [
+            for (final u in hosts)
+              Row2(
+                u,
+                titleStyle: sans(14, color: g.fg),
+                subtitle: u == d.url ? 'This deployment only' : null,
+                onTap: () => openUrl(context, u),
+                trailing: IconBtn(
+                  LucideIcons.copy,
+                  label: 'Copy $u',
+                  size: 16,
+                  color: g.muted,
+                  onTap: () => copy(context, 'https://$u'),
+                ),
+              ),
+          ],
+        ),
+        _Checks(d.id),
+        if (d.projectId != null && d.ready) ...[
+          const Section('Promote'),
+          GList(
+            children: [
+              if (!(d.production && d.substate == 'PROMOTED'))
+                NavRow(
+                  LucideIcons.arrowUpToLine,
+                  'Promote to production',
+                  subtitle: 'Point production domains here, without rebuilding',
+                  onTap: () => promote(context, d, rollback: false),
+                ),
+              if (d.production)
+                NavRow(
+                  LucideIcons.undo2,
+                  'Roll back to this',
+                  subtitle: 'Undo later releases right away',
+                  onTap: () => promote(context, d, rollback: true),
+                ),
+            ],
+          ),
+        ],
       ],
     );
   }
@@ -283,5 +345,263 @@ class DeploymentScreen extends StatelessWidget {
         }
       }, danger: true),
     ]);
+  }
+}
+
+/// Queued, built, ready: where the deployment is and how long each step took.
+class _Progress extends StatelessWidget {
+  const _Progress(this.d);
+  final Deployment d;
+  @override
+  Widget build(BuildContext context) {
+    final g = context.g;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final start = d.buildingAt, end = d.readyAt;
+    final bad = const {'ERROR', 'BLOCKED', 'CANCELED'}.contains(d.state);
+    Widget step(
+      String label,
+      String time, {
+      required bool done,
+      bool now = false,
+      bool failed = false,
+      bool last = false,
+    }) => IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SizedBox(
+            width: 20,
+            child: Column(
+              children: [
+                SizedBox(
+                  height: 20,
+                  child: now
+                      ? const Spinner(size: 16)
+                      : Icon(
+                          failed ? LucideIcons.circleX : (done ? LucideIcons.circleCheck : LucideIcons.circle),
+                          size: 17,
+                          color: failed ? g.red : (done ? g.green : g.g500),
+                        ),
+                ),
+                if (!last) Expanded(child: Container(width: 2, color: done ? g.green.withValues(alpha: .4) : g.border)),
+              ],
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Padding(
+              padding: EdgeInsets.only(bottom: last ? 0 : 14),
+              child: Text(
+                label,
+                style: sans(14, w: FontWeight.w500, color: done || now || failed ? g.fg : g.muted),
+              ),
+            ),
+          ),
+          Text(time, style: mono(13, color: g.muted)),
+        ],
+      ),
+    );
+    return GCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              StatusDot(d.state),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  stateLabel(d.state),
+                  style: sans(18, w: FontWeight.w600, color: g.fg),
+                ),
+              ),
+              if (d.substate != null) ...[Badge2(stateLabel(d.substate!)), const SizedBox(width: 6)],
+              Badge2(d.environment, color: d.production ? g.blue : null),
+            ],
+          ),
+          if (d.error != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Note(d.error!, color: g.red, icon: LucideIcons.circleX),
+            ),
+          const SizedBox(height: 16),
+          step(
+            'Queued',
+            start == null ? (d.active ? duration(now - d.created) : '') : duration(start - d.created),
+            done: start != null,
+            now: start == null && d.active,
+            failed: start == null && bad,
+          ),
+          step(
+            bad && start != null ? (d.state == 'CANCELED' ? 'Build canceled' : 'Build failed') : 'Build',
+            start == null ? '' : duration((end ?? (d.active ? now : start)) - start),
+            done: end != null && !bad,
+            now: start != null && end == null && d.active,
+            failed: start != null && bad,
+          ),
+          step('Ready', d.ready && end != null ? clock(end) : '', done: d.ready, last: true),
+        ],
+      ),
+    );
+  }
+}
+
+class _Checks extends StatelessWidget {
+  const _Checks(this.id);
+  final String id;
+  @override
+  Widget build(BuildContext context) => Watch<Query<List<dynamic>>>(
+    create: () {
+      final api = session.api!;
+      return Query<List<dynamic>>(
+        session.cache,
+        'checks:$id',
+        () async => (await api.get('/v2/deployments/$id/check-runs'))['runs'] as List? ?? const [],
+      );
+    },
+    builder: (context, q) {
+      final g = context.g, runs = listOf(q.data);
+      if (runs.isEmpty) return const SizedBox();
+      return Column(
+        children: [
+          const Section('Checks'),
+          GList(
+            children: [
+              for (final c in runs)
+                Row2(
+                  '${c['name']}',
+                  subtitle: c['conclusionText'] as String?,
+                  trailing: Badge2(
+                    stateLabel('${c['conclusion'] ?? c['status']}'.toUpperCase()),
+                    color: switch (c['conclusion']) {
+                      'succeeded' => g.green,
+                      'failed' || 'timeout' => g.red,
+                      null => g.amber,
+                      _ => null,
+                    },
+                  ),
+                  onTap: c['externalUrl'] is String ? () => openUrl(context, c['externalUrl'] as String) : null,
+                ),
+            ],
+          ),
+        ],
+      );
+    },
+  );
+}
+
+/// What the build produced and how it is configured to run.
+class _Resources extends StatelessWidget {
+  const _Resources(this.d, this.q);
+  final Deployment d;
+  final Query<Json> q;
+  @override
+  Widget build(BuildContext context) {
+    final g = context.g, j = d.j;
+    final settings = j['projectSettings'] is Map ? j['projectSettings'] as Map : const {};
+    final config = j['config'] is Map ? j['config'] as Map : const {};
+    final machine = j['resourceConfig'] is Map ? (j['resourceConfig'] as Map)['buildMachine'] : null;
+    final regions = [for (final r in (j['regions'] as List?) ?? const []) '$r'];
+    final paths = <String>{
+      for (final l in listOf(j['lambdas']))
+        for (final o in listOf(l['output'])) '${o['path']}',
+    }.toList()..sort();
+    final crons = listOf(j['crons']);
+    Widget line(String k, Object? v) => KV(k, Text('$v'));
+    return Body(
+      onRefresh: q.refresh,
+      children: [
+        Text(
+          'Functions',
+          style: sans(16, w: FontWeight.w600, color: g.fg),
+        ),
+        const SizedBox(height: 12),
+        GCard(
+          child: Column(
+            children: [
+              if (regions.isNotEmpty) line('Regions', regions.map(regionName).join(', ')),
+              if (config['functionType'] != null)
+                line('Compute', config['functionType'] == 'fluid' ? 'Fluid compute' : 'Standard'),
+              if (config['functionMemoryType'] != null)
+                line('Size', stateLabel('${config['functionMemoryType']}'.replaceAll('_', ' ').toUpperCase())),
+              if (config['functionTimeout'] != null)
+                line('Time limit', duration((config['functionTimeout'] as num) * 1000)),
+              line('Outputs', paths.isEmpty ? 'None listed' : '${paths.length}'),
+            ],
+          ),
+        ),
+        if (paths.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          GList(
+            children: [
+              for (final p in paths.take(60))
+                Row2(
+                  p,
+                  titleStyle: mono(12, color: g.fg),
+                  onTap: () => copy(context, p),
+                ),
+            ],
+          ),
+        ],
+        if (crons.isNotEmpty) ...[
+          const Section('Cron jobs'),
+          GList(
+            children: [
+              for (final c in crons)
+                Row2(
+                  '${c['path']}',
+                  titleStyle: mono(13, color: g.fg),
+                  subtitle: cronText('${c['schedule']}'),
+                ),
+            ],
+          ),
+        ],
+        const Section('Build'),
+        GCard(
+          child: Column(
+            children: [
+              line('Framework', frameworkName(settings['framework'] as String?)),
+              if ((settings['nodeVersion'] ?? j['nodeVersion']) != null)
+                line('Node.js', settings['nodeVersion'] ?? j['nodeVersion']),
+              for (final (k, f) in const [
+                ('Install', 'installCommand'),
+                ('Build', 'buildCommand'),
+                ('Output', 'outputDirectory'),
+              ])
+                if (settings[f] != null) KV(k, Text('${settings[f]}', style: mono(13, color: g.fg))),
+              if (machine is Map && machine['purchaseType'] != null)
+                line(
+                  'Machine',
+                  [
+                    stateLabel('${machine['purchaseType']}'.toUpperCase()),
+                    if (machine['cores'] != null) '${machine['cores']} CPUs',
+                    if (machine['memory'] != null) '${machine['memory']} GB',
+                  ].join(', '),
+                ),
+              if (j['oomReport'] != null) KV('Memory', Text('Ran out of memory', style: sans(14, color: g.red))),
+              if (j['buildSkipped'] == true) line('Skipped', 'Yes, by the ignored build step'),
+            ],
+          ),
+        ),
+        const Section('Identifiers'),
+        GList(
+          children: [
+            Row2(
+              'Deployment ID',
+              subtitle: d.id,
+              trailing: Icon(LucideIcons.copy, size: 15, color: g.g700),
+              onTap: () => copy(context, d.id, 'Deployment ID copied'),
+            ),
+            if (d.sha != null)
+              Row2(
+                'Commit',
+                subtitle: d.sha,
+                trailing: Icon(LucideIcons.copy, size: 15, color: g.g700),
+                onTap: () => copy(context, d.sha!, 'Commit copied'),
+              ),
+          ],
+        ),
+      ],
+    );
   }
 }

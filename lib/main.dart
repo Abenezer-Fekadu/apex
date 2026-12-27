@@ -6,7 +6,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'core/session.dart';
 import 'core/theme.dart';
 import 'core/updater.dart';
+import 'core/watcher.dart';
+import 'screens/deployment.dart';
 import 'screens/login.dart';
+import 'screens/project.dart';
 import 'screens/shell.dart';
 import 'widgets/page.dart';
 
@@ -20,7 +23,30 @@ Future<void> main() async {
   await session.restore();
   updater = Updater(KeychainStore('apex.updates'), session.prefs, AndroidInstaller());
   updater.start();
+  watcher = Watcher(session)..onOpen = _open;
   runApp(const ApexApp());
+  // After the first frame, so a tapped notification has a screen to open on.
+  WidgetsBinding.instance.addPostFrameCallback((_) => watcher.start());
+}
+
+final _nav = GlobalKey<NavigatorState>();
+
+/// Opens what a notification or widget points at.
+void _open(String target) {
+  final nav = _nav.currentState;
+  if (nav == null || !session.signedIn) return;
+  final [kind, ...rest] = target.split('/');
+  final id = rest.where((r) => r.isNotEmpty).firstOrNull;
+  final Widget page;
+  if (kind == 'deployment' && id != null) {
+    page = DeploymentScreen(id: id);
+  } else if (kind == 'project' && id != null) {
+    page = ProjectScreen(id: id, name: '');
+  } else {
+    nav.popUntil((r) => r.isFirst);
+    return;
+  }
+  nav.push(MaterialPageRoute<void>(builder: (_) => page));
 }
 
 class ApexApp extends StatelessWidget {
@@ -31,9 +57,10 @@ class ApexApp extends StatelessWidget {
     listenable: session,
     builder: (context, _) => MaterialApp(
       title: 'Apex',
+      navigatorKey: _nav,
       debugShowCheckedModeBanner: false,
-      theme: buildTheme(Geist.lightTokens),
-      darkTheme: buildTheme(Geist.darkTokens),
+      theme: buildTheme(Geist.lightTokens.styled(session.look)),
+      darkTheme: buildTheme(Geist.darkTokens.styled(session.look)),
       themeMode: switch (session.themeMode) {
         'dark' => ThemeMode.dark,
         'light' => ThemeMode.light,

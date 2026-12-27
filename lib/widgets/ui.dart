@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../core/api.dart';
 import '../core/theme.dart';
+import 'motion.dart';
 
 export 'package:lucide_icons_flutter/lucide_icons.dart' show LucideIcons;
 
@@ -42,10 +43,15 @@ class _PressState extends State<Press> {
       onTapDown: (_) => _set(true),
       onTapUp: (_) => _set(false),
       onTapCancel: () => _set(false),
-      child: AnimatedOpacity(
-        opacity: _down ? .55 : 1,
-        duration: Duration(milliseconds: _down ? 0 : 160),
-        child: widget.child,
+      child: AnimatedScale(
+        scale: _down && !still(context) ? .975 : 1,
+        duration: Duration(milliseconds: _down ? 70 : 220),
+        curve: swift,
+        child: AnimatedOpacity(
+          opacity: _down ? .7 : 1,
+          duration: Duration(milliseconds: _down ? 40 : 200),
+          child: widget.child,
+        ),
       ),
     ),
   );
@@ -77,7 +83,7 @@ class GButton extends StatelessWidget {
     final (bg, fg, line) = off
         ? (g.g100, g.g700, g.border)
         : switch (kind) {
-            Kind.primary => (g.fg, g.bg1, g.fg),
+            Kind.primary => (g.accent, g.onAccent, g.accent),
             Kind.danger => (g.redFill, Colors.white, g.redFill),
             Kind.secondary => (g.bg1, g.fg, g.dark ? g.border : const Color(0xFFE0E0E0)),
           };
@@ -87,7 +93,7 @@ class GButton extends StatelessWidget {
       padding: EdgeInsets.symmetric(horizontal: small ? 12 : 16),
       decoration: BoxDecoration(
         color: bg,
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(small ? g.r2 * .85 : g.r2),
         border: Border.all(color: line),
       ),
       child: Row(
@@ -142,8 +148,10 @@ class IconBtn extends StatelessWidget {
     child: Container(
       width: 44,
       height: 44,
-      decoration: boxed ? BoxDecoration(color: context.g.fg, borderRadius: BorderRadius.circular(6)) : null,
-      child: Icon(icon, size: size, color: color ?? (boxed ? context.g.bg1 : context.g.fg)),
+      decoration: boxed
+          ? BoxDecoration(color: context.g.accent, borderRadius: BorderRadius.circular(context.g.r2))
+          : null,
+      child: Icon(icon, size: size, color: color ?? (boxed ? context.g.onAccent : context.g.fg)),
     ),
   );
 }
@@ -220,11 +228,7 @@ class GCard extends StatelessWidget {
       width: double.infinity,
       clipBehavior: Clip.antiAlias,
       padding: padding,
-      decoration: BoxDecoration(
-        color: g.bg1,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: borderColor ?? g.border),
-      ),
+      decoration: g.surface(borderColor),
       child: child,
     );
     return onTap == null ? box : Press(onTap: onTap, onLongPress: onLongPress, child: box);
@@ -294,8 +298,8 @@ class Row2 extends StatelessWidget {
   Widget build(BuildContext context) {
     final g = context.g;
     final row = Container(
-      constraints: const BoxConstraints(minHeight: 52),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      constraints: BoxConstraints(minHeight: g.compact ? 46 : 54),
+      padding: EdgeInsets.symmetric(horizontal: 16, vertical: g.compact ? 6 : 11),
       child: Row(
         children: [
           if (leading != null) Padding(padding: const EdgeInsets.only(right: 12), child: leading),
@@ -548,7 +552,7 @@ class GInput extends StatelessWidget {
   Widget build(BuildContext context) {
     final g = context.g;
     OutlineInputBorder line(Color c) => OutlineInputBorder(
-      borderRadius: BorderRadius.circular(6),
+      borderRadius: BorderRadius.circular(g.radius < 10 ? g.radius : 12),
       borderSide: BorderSide(color: c),
     );
     final style = monospace ? mono(14, color: g.fg) : sans(15, color: g.fg);
@@ -627,7 +631,7 @@ class GSwitch extends StatelessWidget {
                 padding: const EdgeInsets.all(2),
                 alignment: value ? Alignment.centerRight : Alignment.centerLeft,
                 decoration: BoxDecoration(
-                  color: value ? const Color(0xFF0072F5) : g.g300,
+                  color: value ? (g.accent == g.fg ? const Color(0xFF0072F5) : g.accent) : g.g300,
                   borderRadius: BorderRadius.circular(99),
                 ),
                 child: Container(
@@ -662,7 +666,8 @@ class Chips<T> extends StatelessWidget {
             selected: selected.contains(e.key),
             child: Press(
               onTap: () => onTap(e.key),
-              child: Container(
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 180),
                 height: 36,
                 padding: const EdgeInsets.symmetric(horizontal: 14),
                 decoration: BoxDecoration(
@@ -687,15 +692,103 @@ class Chips<T> extends StatelessWidget {
   }
 }
 
-/// Underlined tab strip, like the dashboard's sub navigation.
-class GTabs extends StatelessWidget {
+/// A segmented control whose thumb slides to the chosen option.
+class Segments<T> extends StatelessWidget {
+  const Segments({super.key, required this.options, required this.value, required this.onTap});
+  final Map<T, String> options;
+  final T value;
+  final ValueChanged<T> onTap;
+  @override
+  Widget build(BuildContext context) {
+    final g = context.g, keys = options.keys.toList(), n = keys.length;
+    final i = keys.indexOf(value);
+    return Container(
+      height: 40,
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(color: g.g100, borderRadius: BorderRadius.circular(12)),
+      child: Stack(
+        children: [
+          if (i >= 0)
+            AnimatedAlign(
+              duration: Duration(milliseconds: still(context) ? 0 : 240),
+              curve: swift,
+              alignment: Alignment(n == 1 ? 0 : -1 + 2 * i / (n - 1), 0),
+              child: FractionallySizedBox(
+                widthFactor: 1 / n,
+                heightFactor: 1,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: g.dark ? g.g300 : g.bg1,
+                    borderRadius: BorderRadius.circular(9),
+                    border: Border.all(color: g.border),
+                  ),
+                ),
+              ),
+            ),
+          Row(
+            children: [
+              for (final e in options.entries)
+                Expanded(
+                  child: Semantics(
+                    selected: e.key == value,
+                    child: Press(
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        onTap(e.key);
+                      },
+                      child: Center(
+                        child: Text(
+                          e.value,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: sans(13, w: FontWeight.w500, color: e.key == value ? g.fg : g.muted),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Tab strip whose underline slides to the chosen tab.
+class GTabs extends StatefulWidget {
   const GTabs({super.key, required this.tabs, required this.index, required this.onTap});
   final List<String> tabs;
   final int index;
   final ValueChanged<int> onTap;
   @override
+  State<GTabs> createState() => _GTabsState();
+}
+
+class _GTabsState extends State<GTabs> {
+  late var _keys = [for (final _ in widget.tabs) GlobalKey()];
+  final _row = GlobalKey();
+  (double, double)? _bar;
+
+  void _measure() {
+    if (!mounted) return;
+    final tab = _keys[widget.index].currentContext, row = _row.currentContext?.findRenderObject() as RenderBox?;
+    final box = tab?.findRenderObject() as RenderBox?;
+    if (box == null || row == null || !box.hasSize) return;
+    final next = (box.localToGlobal(Offset.zero, ancestor: row).dx, box.size.width);
+    if (next != _bar) setState(() => _bar = next);
+  }
+
+  @override
+  void didUpdateWidget(GTabs old) {
+    super.didUpdateWidget(old);
+    if (old.tabs.length != widget.tabs.length) _keys = [for (final _ in widget.tabs) GlobalKey()];
+  }
+
+  @override
   Widget build(BuildContext context) {
     final g = context.g;
+    WidgetsBinding.instance.addPostFrameCallback((_) => _measure());
     return Container(
       decoration: BoxDecoration(
         border: Border(bottom: BorderSide(color: g.border)),
@@ -704,27 +797,50 @@ class GTabs extends StatelessWidget {
       child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: 8),
-        child: Row(
+        child: Stack(
           children: [
-            for (final (i, t) in tabs.indexed)
-              Semantics(
-                selected: i == index,
-                child: Builder(
-                  builder: (tab) => Press(
-                    onTap: () {
-                      onTap(i);
-                      Scrollable.ensureVisible(tab, alignment: .5, duration: const Duration(milliseconds: 200));
-                    },
-                    child: Container(
-                      height: 44,
-                      alignment: Alignment.center,
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                      decoration: BoxDecoration(
-                        border: Border(bottom: BorderSide(width: 2, color: i == index ? g.fg : Colors.transparent)),
+            Row(
+              key: _row,
+              children: [
+                for (final (i, t) in widget.tabs.indexed)
+                  Semantics(
+                    selected: i == widget.index,
+                    child: Press(
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        widget.onTap(i);
+                        Scrollable.ensureVisible(
+                          _keys[i].currentContext!,
+                          alignment: .5,
+                          duration: const Duration(milliseconds: 260),
+                          curve: swift,
+                        );
+                      },
+                      child: Container(
+                        key: _keys[i],
+                        height: 44,
+                        alignment: Alignment.center,
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        child: AnimatedDefaultTextStyle(
+                          duration: const Duration(milliseconds: 180),
+                          style: sans(14, w: FontWeight.w500, color: i == widget.index ? g.fg : g.muted),
+                          child: Text(t),
+                        ),
                       ),
-                      child: Text(t, style: sans(14, color: i == index ? g.fg : g.muted)),
                     ),
                   ),
+              ],
+            ),
+            if (_bar != null)
+              AnimatedPositioned(
+                duration: Duration(milliseconds: still(context) ? 0 : 260),
+                curve: swift,
+                left: _bar!.$1 + 12,
+                width: _bar!.$2 - 24,
+                bottom: 0,
+                height: 2,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(color: g.fg, borderRadius: BorderRadius.circular(2)),
                 ),
               ),
           ],
@@ -770,7 +886,7 @@ class SkeletonList extends StatelessWidget {
       for (var i = 0; i < count; i++)
         Padding(
           padding: const EdgeInsets.only(bottom: 12),
-          child: Skeleton(height: height, radius: 8),
+          child: Skeleton(height: height, radius: 14),
         ),
     ],
   );
@@ -793,7 +909,7 @@ class Empty extends StatelessWidget {
             width: 48,
             height: 48,
             decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(8),
+              borderRadius: BorderRadius.circular(14),
               border: Border.all(color: g.border),
             ),
             child: Icon(icon, size: 22, color: g.muted),
@@ -835,7 +951,7 @@ class Note extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
         color: color == null ? g.bg1 : c.withValues(alpha: .08),
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(12),
         border: Border.all(color: color == null ? g.border : c.withValues(alpha: .35)),
       ),
       child: Row(
@@ -895,17 +1011,19 @@ void toast(BuildContext context, String text, {bool error = false}) {
         child: Semantics(
           liveRegion: true,
           child: Center(
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
-              decoration: BoxDecoration(color: error ? g.redFill : g.fg, borderRadius: BorderRadius.circular(8)),
-              child: Text(
-                text,
-                textAlign: TextAlign.center,
-                style: sans(
-                  14,
-                  w: FontWeight.w500,
-                  color: error ? Colors.white : g.bg1,
-                ).copyWith(decoration: TextDecoration.none),
+            child: Reveal(
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+                decoration: BoxDecoration(color: error ? g.redFill : g.fg, borderRadius: BorderRadius.circular(12)),
+                child: Text(
+                  text,
+                  textAlign: TextAlign.center,
+                  style: sans(
+                    14,
+                    w: FontWeight.w500,
+                    color: error ? Colors.white : g.bg1,
+                  ).copyWith(decoration: TextDecoration.none),
+                ),
               ),
             ),
           ),
@@ -951,7 +1069,7 @@ Future<T?> sheet<T>(BuildContext context, String title, Widget Function(BuildCon
     backgroundColor: g.bg1,
     barrierColor: Colors.black.withValues(alpha: g.dark ? .65 : .4),
     shape: RoundedRectangleBorder(
-      borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
+      borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
       side: BorderSide(color: g.border),
     ),
     builder: (c) => Padding(
@@ -1184,7 +1302,7 @@ class SelectField extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 12),
             decoration: BoxDecoration(
               color: g.bg1,
-              borderRadius: BorderRadius.circular(6),
+              borderRadius: BorderRadius.circular(g.radius < 10 ? g.radius : 12),
               border: Border.all(color: g.border),
             ),
             child: Row(

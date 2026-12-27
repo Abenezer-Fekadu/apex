@@ -20,6 +20,13 @@ String date(num ms) {
   return '${_months[t.month - 1]} ${t.day}$y';
 }
 
+/// Today, Yesterday, or the date.
+String dayName(num ms) {
+  final t = DateTime.fromMillisecondsSinceEpoch(ms.toInt()), n = DateTime.now();
+  final days = DateTime.utc(n.year, n.month, n.day).difference(DateTime.utc(t.year, t.month, t.day)).inDays;
+  return days <= 0 ? 'Today' : (days == 1 ? 'Yesterday' : date(ms));
+}
+
 String clock(num ms, {bool millis = false}) {
   final t = DateTime.fromMillisecondsSinceEpoch(ms.toInt());
   String p(int n, [int w = 2]) => n.toString().padLeft(w, '0');
@@ -85,6 +92,28 @@ extension type Deployment(Json j) {
   String get title => commit ?? (meta['action'] == 'redeploy' ? 'Redeploy of $name' : url);
   List<String> get aliases => [for (final a in (j['alias'] as List?) ?? const []) '$a'];
   String? get error => (j['errorMessage'] ?? (j['aliasError'] is Map ? j['aliasError']['message'] : null)) as String?;
+  static const sources = {
+    'git': 'Git push',
+    'cli': 'Vercel CLI',
+    'redeploy': 'Redeploy',
+    'git-deploy-hook': 'Deploy hook',
+    'api-trigger-git-deploy': 'API',
+    'import': 'First import',
+    'import/repo': 'First import',
+    'clone/repo': 'Template',
+    'drop': 'Upload',
+    'v0-web': 'v0',
+  };
+  String? get source => j['source'] == null ? null : (sources[j['source']] ?? '${j['source']}');
+  String? get commitAuthor => (_git('CommitAuthorLogin') ?? _git('CommitAuthorName'));
+  String? get pullRequest => meta['githubPrId'] == null ? null : '${meta['githubPrId']}';
+  String? get pullRequestUrl {
+    final org = meta['githubCommitOrg'], repo = meta['githubCommitRepo'];
+    return pullRequest == null || org == null || repo == null
+        ? null
+        : 'https://github.com/$org/$repo/pull/$pullRequest';
+  }
+
   bool get rollbackCandidate => j['isRollbackCandidate'] == true;
 }
 
@@ -223,3 +252,28 @@ Map<String, String> parseDotenv(String text) {
   }
   return out;
 }
+
+const regions = {
+  'iad1': 'Washington, D.C.',
+  'cle1': 'Cleveland',
+  'pdx1': 'Portland',
+  'sfo1': 'San Francisco',
+  'gru1': 'São Paulo',
+  'lhr1': 'London',
+  'dub1': 'Dublin',
+  'cdg1': 'Paris',
+  'fra1': 'Frankfurt',
+  'arn1': 'Stockholm',
+  'cpt1': 'Cape Town',
+  'dxb1': 'Dubai',
+  'bom1': 'Mumbai',
+  'sin1': 'Singapore',
+  'hkg1': 'Hong Kong',
+  'icn1': 'Seoul',
+  'kix1': 'Osaka',
+  'hnd1': 'Tokyo',
+  'syd1': 'Sydney',
+};
+String regionName(String id) => regions[id] == null ? id : '${regions[id]} ($id)';
+
+String count(int n, String noun) => '$n $noun${n == 1 ? '' : 's'}';

@@ -2,9 +2,11 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../core/api.dart';
 import '../core/format.dart';
 import '../core/query.dart';
 import '../core/theme.dart';
+import '../widgets/charts.dart';
 import '../widgets/page.dart';
 import '../widgets/ui.dart';
 import 'new_project.dart';
@@ -95,8 +97,20 @@ class _ProjectsTabState extends State<ProjectsTab> {
                         ),
                       )
                     : Empty(icon: LucideIcons.search, title: 'No projects match "$_term"'),
-              for (final p in q.items)
-                Padding(padding: const EdgeInsets.only(bottom: 12), child: _ProjectCard(Project(p))),
+              if (q.items.isNotEmpty)
+                switch (session.look.projects) {
+                  'list' => GList(children: [for (final p in _sorted(q.items)) ProjectRow(p)]),
+                  'grid' => StatGrid([for (final p in _sorted(q.items)) _ProjectTile(p)]),
+                  _ => Column(
+                    children: [
+                      for (final p in _sorted(q.items))
+                        Padding(
+                          padding: EdgeInsets.only(bottom: context.g.compact ? 8 : 12),
+                          child: _ProjectCard(p),
+                        ),
+                    ],
+                  ),
+                },
               if (q.loadingMore)
                 const Padding(
                   padding: EdgeInsets.all(12),
@@ -110,6 +124,69 @@ class _ProjectsTabState extends State<ProjectsTab> {
   );
 }
 
+void openProject(BuildContext context, Project p) => push<void>(context, ProjectScreen(id: p.id, name: p.name));
+
+/// Pinned projects first, otherwise in Vercel's order.
+List<Project> _sorted(List<Json> items) {
+  final pins = session.pins, all = items.map(Project.new).toList();
+  return [...all.where((p) => pins.contains(p.id)), ...all.where((p) => !pins.contains(p.id))];
+}
+
+class ProjectRow extends StatelessWidget {
+  const ProjectRow(this.p, {super.key});
+  final Project p;
+  @override
+  Widget build(BuildContext context) => Row2(
+    p.name,
+    subtitle: p.paused
+        ? 'Paused'
+        : p.latest == null
+        ? 'Not deployed yet'
+        : '${p.domain ?? ''}  ·  ${ago(p.latest!.created)}',
+    leading: Hero(tag: 'tile:${p.id}', child: Tile(p.name, size: 30)),
+    trailing: p.latest == null ? null : StatusDot(p.latest!.state),
+    onTap: () => openProject(context, p),
+  );
+}
+
+class _ProjectTile extends StatelessWidget {
+  const _ProjectTile(this.p);
+  final Project p;
+  @override
+  Widget build(BuildContext context) {
+    final g = context.g, d = p.latest;
+    return GCard(
+      padding: const EdgeInsets.all(14),
+      onTap: () => openProject(context, p),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Hero(tag: 'tile:${p.id}', child: Tile(p.name, size: 32)),
+              const Spacer(),
+              if (d != null) StatusDot(d.state),
+            ],
+          ),
+          const SizedBox(height: 14),
+          Text(
+            p.name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: sans(14, w: FontWeight.w600, color: g.fg),
+          ),
+          Text(
+            p.paused ? 'Paused' : (d == null ? 'Not deployed yet' : ago(d.created)),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: sans(12, color: g.muted),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _ProjectCard extends StatelessWidget {
   const _ProjectCard(this.p);
   final Project p;
@@ -117,14 +194,14 @@ class _ProjectCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final g = context.g, d = p.latest;
     return GCard(
-      onTap: () => push<void>(context, ProjectScreen(id: p.id, name: p.name)),
+      onTap: () => openProject(context, p),
       onLongPress: p.domain == null ? null : () => openUrl(context, p.domain!),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Tile(p.name),
+              Hero(tag: 'tile:${p.id}', child: Tile(p.name)),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(

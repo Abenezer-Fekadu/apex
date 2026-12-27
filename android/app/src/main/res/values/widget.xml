@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_status_about">What each project last deployed, and whether it worked</string>
+    <string name="widget_latest_about">The newest deployment across your projects</string>
+    <color name="w_bg">#FFFFFF</color>
+    <color name="w_line">#EAEAEA</color>
+    <color name="w_fg">#171717</color>
+    <color name="w_muted">#666666</color>
+</resources>

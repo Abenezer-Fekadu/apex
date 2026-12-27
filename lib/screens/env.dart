@@ -247,7 +247,14 @@ class _EnvFormState extends State<_EnvForm> {
     super.dispose();
   }
 
-  bool get _custom => ((e?['customEnvironmentIds'] as List?) ?? const []).isNotEmpty;
+  late final _custom = {for (final c in (e?['customEnvironmentIds'] as List?) ?? const []) '$c'};
+  late final _before = {..._custom};
+
+  /// Custom environments of the project; ones without a name yet still count.
+  late final _options = {
+    for (final c in listOf(widget.project.j['customEnvironments']))
+      if (c['id'] != null) '${c['id']}': '${c['slug'] ?? 'Custom'}',
+  };
   Map<String, String> get _pairs => _paste ? parseDotenv(_bulk.text) : {_key.text.trim(): _val.text};
 
   Future<Object?> _save() async {
@@ -261,6 +268,8 @@ class _EnvFormState extends State<_EnvForm> {
         body: {
           'key': _key.text.trim(),
           'target': _on.toList(),
+          if (_custom.length != _before.length || !_custom.containsAll(_before))
+            'customEnvironmentIds': _custom.toList(),
           // An untouched sensitive value cannot be read back, so it is left alone.
           if (!wasSensitive || _val.text.isNotEmpty) 'value': _val.text,
           if (!wasSensitive && _sensitive) 'type': 'sensitive',
@@ -280,6 +289,7 @@ class _EnvFormState extends State<_EnvForm> {
             'value': p.value,
             'type': _sensitive ? 'sensitive' : 'encrypted',
             'target': _on.toList(),
+            if (_custom.isNotEmpty) 'customEnvironmentIds': _custom.toList(),
             if (onlyPreview && branch.isNotEmpty) 'gitBranch': branch,
             if (_note.text.trim().isNotEmpty) 'comment': _note.text.trim(),
           },
@@ -305,7 +315,7 @@ class _EnvFormState extends State<_EnvForm> {
     final names = _pairs.keys.where((k) => k.isNotEmpty);
     return ActionForm(
       button: _paste ? 'Save ${names.length} variable${names.length == 1 ? '' : 's'}' : 'Save',
-      enabled: names.isNotEmpty && (_on.isNotEmpty || _custom),
+      enabled: names.isNotEmpty && (_on.isNotEmpty || _custom.isNotEmpty),
       run: _save,
       children: [
         if (e == null)
@@ -347,6 +357,16 @@ class _EnvFormState extends State<_EnvForm> {
                 if (_on.contains('development') && e == null) _sensitive = false;
               }),
             ),
+            if (_options.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Chips<String>(
+                options: _options,
+                selected: _custom,
+                onTap: (t) => setState(() {
+                  if (!_custom.remove(t)) _custom.add(t);
+                }),
+              ),
+            ],
           ],
         ),
         if (_on.length == 1 && _on.contains('preview'))

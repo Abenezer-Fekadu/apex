@@ -35,9 +35,13 @@ class Api {
   Api(this.token, {this.teamId, http.Client? client}) : _http = client ?? http.Client();
 
   Uri _uri(String path, Map<String, Object?>? query, bool scoped) {
-    final params = <String, String>{
+    // A list repeats the parameter: by=day&by=country.
+    final params = <String, dynamic>{
       for (final e in (query ?? const <String, Object?>{}).entries)
-        if (e.value != null && '${e.value}'.isNotEmpty) e.key: '${e.value}',
+        if (e.value is Iterable)
+          e.key: [for (final v in e.value! as Iterable) '$v']
+        else if (e.value != null && '${e.value}'.isNotEmpty)
+          e.key: '${e.value}',
       if (scoped && teamId != null) 'teamId': teamId!,
     };
     final u = Uri.parse('$base$path');
@@ -45,6 +49,15 @@ class Api {
   }
 
   Future<dynamic> send(
+    String method,
+    String path, {
+    Map<String, Object?>? query,
+    Object? body,
+    bool scoped = true,
+  }) async => decodeBody(await sendText(method, path, query: query, body: body, scoped: scoped));
+
+  /// Like [send], for bodies worth decoding away from the UI thread.
+  Future<String> sendText(
     String method,
     String path, {
     Map<String, Object?>? query,
@@ -68,7 +81,7 @@ class Api {
     }
     final text = utf8.decode(res.bodyBytes, allowMalformed: true);
     if (res.statusCode >= 400) throw parseError(res.statusCode, text);
-    return decodeBody(text);
+    return text;
   }
 
   Future<dynamic> get(String path, {Map<String, Object?>? query, bool scoped = true}) =>
@@ -77,7 +90,10 @@ class Api {
       send('POST', path, query: query, body: body);
   Future<dynamic> patch(String path, {Map<String, Object?>? query, Object? body}) =>
       send('PATCH', path, query: query, body: body);
-  Future<dynamic> delete(String path, {Map<String, Object?>? query}) => send('DELETE', path, query: query);
+  Future<dynamic> put(String path, {Map<String, Object?>? query, Object? body}) =>
+      send('PUT', path, query: query, body: body);
+  Future<dynamic> delete(String path, {Map<String, Object?>? query, Object? body}) =>
+      send('DELETE', path, query: query, body: body);
 
   /// Streams newline-delimited JSON (runtime logs). Cancelling closes the socket.
   Stream<Json> stream(String path, {Map<String, Object?>? query}) {

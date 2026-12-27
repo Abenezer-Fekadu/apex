@@ -6,9 +6,14 @@ import '../core/session.dart';
 import '../core/theme.dart';
 import '../core/updater.dart';
 import '../widgets/page.dart';
+import '../widgets/panel.dart';
 import '../widgets/ui.dart';
 import '../widgets/updates.dart';
+import 'appearance.dart';
+import 'billing.dart';
+import 'domains.dart';
 import 'login.dart';
+import 'shared_env.dart';
 import 'shell.dart';
 
 class SettingsTab extends StatelessWidget {
@@ -64,6 +69,45 @@ class SettingsTab extends StatelessWidget {
             ),
           ],
         ),
+        const Section('Manage'),
+        GList(
+          children: [
+            NavRow(
+              LucideIcons.globe,
+              'Domains',
+              subtitle: 'DNS records and new domains',
+              onTap: () => push<void>(context, Screen(title: 'Domains', subtitle: s.name, body: const DomainsTab())),
+            ),
+            NavRow(LucideIcons.receipt, 'Usage and billing', onTap: () => push<void>(context, const BillingScreen())),
+            if (s.id != null)
+              NavRow(
+                LucideIcons.keyRound,
+                'Shared variables',
+                subtitle: 'Used by several projects',
+                onTap: () => push<void>(context, const SharedEnvScreen()),
+              ),
+            NavRow(LucideIcons.blocks, 'Integrations', onTap: () => push<void>(context, const IntegrationsScreen())),
+            if (s.id != null)
+              NavRow(LucideIcons.webhook, 'Webhooks', onTap: () => push<void>(context, const WebhooksScreen())),
+            if (s.id != null) NavRow(LucideIcons.users, 'Members', onTap: () => push<void>(context, MembersScreen(s))),
+          ],
+        ),
+        const Section('App'),
+        GList(
+          children: [
+            NavRow(
+              LucideIcons.palette,
+              'Appearance',
+              subtitle: 'Theme, accent, cards and Home layout',
+              onTap: () => push<void>(context, const AppearanceScreen()),
+            ),
+            NavRow(
+              LucideIcons.bell,
+              'Notifications and widgets',
+              onTap: () => push<void>(context, const NotificationsScreen()),
+            ),
+          ],
+        ),
         const Section('Scope'),
         GList(
           children: [
@@ -80,12 +124,6 @@ class SettingsTab extends StatelessWidget {
                 subtitle: s.id,
                 trailing: Icon(LucideIcons.copy, size: 15, color: g.g700),
                 onTap: () => copy(context, s.id!, 'Team ID copied'),
-              ),
-            if (s.id != null)
-              Row2(
-                'Members',
-                trailing: Icon(LucideIcons.chevronRight, size: 18, color: g.g700),
-                onTap: () => push<void>(context, MembersScreen(s)),
               ),
           ],
         ),
@@ -116,12 +154,6 @@ class SettingsTab extends StatelessWidget {
               onTap: () => openUrl(context, tokenPage),
             ),
           ],
-        ),
-        const Section('Appearance'),
-        Chips<String>(
-          options: const {'system': 'System', 'light': 'Light', 'dark': 'Dark'},
-          selected: {session.themeMode},
-          onTap: session.setTheme,
         ),
         const UpdateSettings(),
         const SizedBox(height: 32),

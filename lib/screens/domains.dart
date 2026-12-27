@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/api.dart';
 import '../core/format.dart';
+import '../core/numbers.dart';
 import '../core/query.dart';
 import '../core/theme.dart';
 import '../widgets/page.dart';
@@ -50,7 +51,28 @@ class DomainsTab extends StatelessWidget {
         onRefresh: q.refresh,
         onEnd: q.loadMore,
         children: [
-          GButton('Add domain', icon: LucideIcons.plus, kind: Kind.primary, expand: true, onTap: () => _add(context)),
+          Row(
+            children: [
+              Expanded(
+                child: GButton(
+                  'Add domain',
+                  icon: LucideIcons.plus,
+                  kind: Kind.primary,
+                  expand: true,
+                  onTap: () => _add(context),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: GButton(
+                  'Find a new one',
+                  icon: LucideIcons.search,
+                  expand: true,
+                  onTap: () => sheet<void>(context, 'Find a domain', (_) => const _Finder()),
+                ),
+              ),
+            ],
+          ),
           const SizedBox(height: 16),
           ...queryState(q, skeleton: const SkeletonList(count: 4, height: 68)),
           if (q.data != null && q.items.isEmpty)
@@ -86,6 +108,93 @@ class DomainsTab extends StatelessWidget {
       );
     },
   );
+}
+
+/// Checks whether a name is free and what it costs. Buying needs contact details, so that stays on vercel.com.
+class _Finder extends StatefulWidget {
+  const _Finder();
+  @override
+  State<_Finder> createState() => _FinderState();
+}
+
+class _FinderState extends State<_Finder> {
+  final _name = TextEditingController();
+  bool _busy = false;
+  Object? _error;
+  String? _asked;
+  bool _free = false;
+  Json _price = {};
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  Future<void> _look() async {
+    final name = _name.text.trim().toLowerCase(), api = session.api!;
+    setState(() {
+      _busy = true;
+      _error = null;
+      _asked = null;
+    });
+    try {
+      final a = await api.get('/v1/registrar/domains/$name/availability');
+      _free = a is Map && a['available'] == true;
+      _price = _free ? Json.from(await api.get('/v1/registrar/domains/$name/price') as Map) : {};
+      _asked = name;
+    } catch (e) {
+      _error = e;
+    }
+    if (mounted) setState(() => _busy = false);
+  }
+
+  String _cost(Object? v) => num.tryParse('$v') == null ? 'unknown' : money(num.parse('$v'));
+
+  @override
+  Widget build(BuildContext context) {
+    final g = context.g;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        GInput(
+          controller: _name,
+          hint: 'example.com',
+          keyboard: TextInputType.url,
+          autofocus: true,
+          onChanged: (_) => setState(() {}),
+        ),
+        const SizedBox(height: 12),
+        GButton(
+          'Check',
+          kind: Kind.primary,
+          expand: true,
+          busy: _busy,
+          onTap: RegExp(r'^[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)+$').hasMatch(_name.text.trim()) ? _look : null,
+        ),
+        if (_error != null) Padding(padding: const EdgeInsets.only(top: 12), child: ErrorNote(_error!)),
+        if (_asked != null) ...[
+          const SizedBox(height: 14),
+          Note(
+            _free
+                ? '$_asked is free: ${_cost(_price['purchasePrice'])} for ${_price['years']} year${_price['years'] == 1 ? '' : 's'}, then ${_cost(_price['renewalPrice'])}.'
+                : '$_asked is taken.',
+            color: _free ? g.green : g.amber,
+            icon: _free ? LucideIcons.circleCheck : LucideIcons.circleX,
+          ),
+          if (_free) ...[
+            const SizedBox(height: 12),
+            GButton(
+              'Buy on vercel.com',
+              icon: LucideIcons.externalLink,
+              expand: true,
+              onTap: () => openUrl(context, 'https://vercel.com/domains/search?q=$_asked'),
+            ),
+          ],
+        ],
+      ],
+    );
+  }
 }
 
 /// DNS records of one domain.

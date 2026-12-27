@@ -2,84 +2,106 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/api.dart';
 import '../core/format.dart';
+import '../core/numbers.dart';
 import '../core/query.dart';
 import '../core/theme.dart';
+import '../widgets/charts.dart';
+import '../widgets/motion.dart';
 import '../widgets/page.dart';
+import '../widgets/panel.dart';
 import '../widgets/ui.dart';
+import 'analytics.dart';
 import 'deployment.dart';
 import 'deployments.dart';
 import 'env.dart';
+import 'environments.dart';
+import 'firewall.dart';
+import 'flags.dart';
 import 'logs.dart';
+import 'observability.dart';
 import 'project_domains.dart';
 import 'project_settings.dart';
 
-class ProjectScreen extends StatefulWidget {
-  const ProjectScreen({super.key, required this.id, required this.name});
-  final String id, name;
-  @override
-  State<ProjectScreen> createState() => _ProjectScreenState();
-}
-
-class _ProjectScreenState extends State<ProjectScreen> {
-  int _tab = 0;
-  static const _tabs = ['Overview', 'Deployments', 'Logs', 'Variables', 'Domains', 'Settings'];
-
+/// The project as Vercel has it now, kept fresh while on screen.
+class ProjectView extends StatelessWidget {
+  const ProjectView(this.id, {super.key, required this.builder});
+  final String id;
+  final Widget Function(BuildContext, Project?, Query<Json>) builder;
   @override
   Widget build(BuildContext context) => Watch<Query<Json>>(
     create: () {
       final api = session.api!;
       return Query<Json>(
         session.cache,
-        'project:${widget.id}',
-        () async => await api.get('/v9/projects/${widget.id}') as Json,
-        disk: false,
+        'project:$id',
+        () async => await api.get('/v9/projects/$id') as Json,
         poll: (_) => const Duration(seconds: 60),
       );
     },
-    builder: (context, q) {
-      final p = q.data == null ? null : Project(q.data!);
-      return Screen(
-        title: p?.name ?? widget.name,
-        actions: [
-          if (p?.domain != null)
-            IconBtn(LucideIcons.externalLink, label: 'Visit', size: 18, onTap: () => openUrl(context, p!.domain!)),
-        ],
-        below: GTabs(tabs: _tabs, index: _tab, onTap: (i) => setState(() => _tab = i)),
-        body: p == null
-            ? Body(children: queryState(q, skeleton: const SkeletonList(count: 3, height: 160)))
-            : switch (_tab) {
-                0 => _Overview(p, q, openDeployments: () => setState(() => _tab = 1)),
-                1 => DeploymentList(projectId: p.id, currentId: p.production?.id),
-                2 =>
-                  p.production == null
-                      ? const Body(
-                          children: [
-                            Empty(
-                              icon: LucideIcons.scrollText,
-                              title: 'No production deployment',
-                              text: 'Runtime logs appear once something is live. For a preview, open it and choose Runtime logs.',
-                            ),
-                          ],
-                        )
-                      : RuntimeLogs(key: ValueKey(p.production!.id), projectId: p.id, deploymentId: p.production!.id),
-                3 => EnvTab(project: p),
-                4 => ProjectDomainsTab(project: p),
-                _ => ProjectSettingsTab(project: p),
-              },
-      );
-    },
+    builder: (context, q) => builder(context, q.data == null ? null : Project(q.data!), q),
   );
 }
 
+/// A project's overview, with everything else one tap away.
+class ProjectScreen extends StatelessWidget {
+  const ProjectScreen({super.key, required this.id, required this.name});
+  final String id, name;
+
+  @override
+  Widget build(BuildContext context) => ProjectView(
+    id,
+    builder: (context, p, q) => Screen(
+      title: p?.name ?? name,
+      subtitle: p?.domain,
+      leading: Hero(tag: 'tile:$id', child: Tile(p?.name ?? name, size: 28)),
+      actions: [
+        ListenableBuilder(
+          listenable: session,
+          builder: (context, _) {
+            final on = session.pins.contains(id);
+            return IconBtn(
+              on ? LucideIcons.pinOff : LucideIcons.pin,
+              label: on ? 'Unpin from Home' : 'Pin to Home',
+              size: 18,
+              color: on ? context.g.blue : context.g.muted,
+              onTap: () {
+                session.pin(id, !on);
+                toast(context, on ? 'Removed from Home' : 'Pinned to Home');
+              },
+            );
+          },
+        ),
+        if (p?.domain != null)
+          IconBtn(LucideIcons.externalLink, label: 'Visit', size: 18, onTap: () => openUrl(context, p!.domain!)),
+      ],
+      body: p == null
+          ? Body(children: queryState(q, skeleton: const SkeletonList(count: 3, height: 160)))
+          : _Overview(p, q),
+    ),
+  );
+}
+
+/// Wraps one of the project's list screens with the standard header.
+void _open(BuildContext context, Project p, String title, Widget Function(Project) body) => push<void>(
+  context,
+  ProjectView(
+    p.id,
+    builder: (context, now, _) => Screen(title: title, subtitle: p.name, body: body(now ?? p)),
+  ),
+);
+
 class _Overview extends StatelessWidget {
-  const _Overview(this.p, this.q, {required this.openDeployments});
+  const _Overview(this.p, this.q);
   final Project p;
   final Query<Json> q;
-  final VoidCallback openDeployments;
 
   @override
   Widget build(BuildContext context) {
-    final g = context.g, live = p.production;
+    final g = context.g, live = p.production, j = p.j;
+    final security = j['security'] is Map ? j['security'] as Map : const {};
+    final crons = listOf((j['crons'] as Map?)?['definitions']);
+    final custom = (j['customEnvironments'] as List?)?.length ?? 0;
+    final sso = j['ssoProtection'] is Map || j['passwordProtection'] is Map;
     return Watch<PagedQuery>(
       create: () => deploymentsQuery(projectId: p.id),
       builder: (context, list) {
@@ -117,11 +139,6 @@ class _Overview extends StatelessWidget {
                   icon: LucideIcons.shieldAlert,
                 ),
               ),
-            Text(
-              'Production deployment',
-              style: sans(16, w: FontWeight.w600, color: g.fg),
-            ),
-            const SizedBox(height: 12),
             if (d == null)
               Empty(
                 icon: LucideIcons.rocket,
@@ -136,28 +153,47 @@ class _Overview extends StatelessWidget {
             else
               GCard(
                 padding: EdgeInsets.zero,
-                onTap: () => push<void>(context, DeploymentScreen(id: d.id, seed: d)),
+                onTap: () => push<void>(context, DeploymentScreen(id: d.id, seed: _named(d))),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+                      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
                       child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          KV(
-                            'Domain',
-                            Text(
-                              p.domain ?? d.url,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: sans(14, w: FontWeight.w500, color: g.fg),
-                            ),
+                          Row(
+                            children: [
+                              StatusDot(d.state),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  d.ready ? 'Live in production' : 'Production: ${stateLabel(d.state)}',
+                                  style: sans(13, color: g.muted),
+                                ),
+                              ),
+                              Text(ago(d.created), style: sans(13, color: g.muted)),
+                            ],
                           ),
-                          KV('Status', StatusDot(d.state, label: true)),
-                          KV('Created', Text('${ago(d.created)}${d.creator.isEmpty ? '' : ' by ${d.creator}'}')),
-                          if (d.branch != null) KV('Source', GitLine(d, time: false)),
+                          const SizedBox(height: 10),
+                          Text(
+                            p.domain ?? d.url,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: sans(18, w: FontWeight.w600, color: g.fg),
+                          ),
                           if (d.commit != null)
-                            KV('', Text('${d.shortSha}  ${d.commit}', maxLines: 2, overflow: TextOverflow.ellipsis)),
+                            Padding(
+                              padding: const EdgeInsets.only(top: 6),
+                              child: Text(
+                                d.commit!,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: sans(14, color: g.fg),
+                              ),
+                            ),
+                          if (d.branch != null)
+                            Padding(padding: const EdgeInsets.only(top: 4), child: GitLine(d, time: false)),
                         ],
                       ),
                     ),
@@ -190,61 +226,122 @@ class _Overview extends StatelessWidget {
                   ],
                 ),
               ),
-            if (d != null && p.link != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 12),
-                child: GButton(
-                  'Deploy a branch',
-                  icon: LucideIcons.gitBranch,
-                  expand: true,
-                  onTap: () => deployBranch(context, p),
+            if (featureOn(p, 'webAnalytics')) ...[const SizedBox(height: 10), VisitorsCard(p)],
+            const Section('Observe'),
+            HubGrid([
+              HubTile(
+                LucideIcons.chartNoAxesColumn,
+                'Analytics',
+                featureOn(p, 'webAnalytics') ? 'Visitors and pages' : 'Off',
+                () => push<void>(context, AnalyticsScreen(p)),
+              ),
+              HubTile(
+                LucideIcons.gauge,
+                'Speed Insights',
+                j['speedInsights'] is Map ? 'Core Web Vitals' : 'Off',
+                () => push<void>(context, SpeedScreen(p)),
+              ),
+              HubTile(
+                LucideIcons.activity,
+                'Observability',
+                'Requests and functions',
+                () => push<void>(context, ObservabilityScreen(p)),
+              ),
+              HubTile(
+                LucideIcons.scrollText,
+                'Logs',
+                'Live requests',
+                () => live == null
+                    ? toast(context, 'Logs appear once something is live')
+                    : push<void>(context, RuntimeLogsScreen(projectId: p.id, deployment: live)),
+              ),
+            ]),
+            const Section('Ship'),
+            HubGrid([
+              HubTile(
+                LucideIcons.rocket,
+                'Deployments',
+                list.items.any((x) => Deployment(x).active) ? 'Building now' : 'History and filters',
+                () => _open(
+                  context,
+                  p,
+                  'Deployments',
+                  (p) => DeploymentList(projectId: p.id, currentId: p.production?.id),
                 ),
               ),
-            Section(
-              'Recent deployments',
-              trailing: Press(
-                onTap: openDeployments,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 6),
-                  child: Text('View all', style: sans(13, color: g.muted)),
-                ),
+              HubTile(
+                LucideIcons.keyRound,
+                'Variables',
+                'Per environment',
+                () => _open(context, p, 'Environment variables', (p) => EnvTab(project: p)),
               ),
-            ),
+              HubTile(
+                LucideIcons.layers,
+                'Environments',
+                custom == 0 ? 'Production, Preview' : '$custom custom',
+                () => push<void>(context, EnvironmentsScreen(p)),
+              ),
+              HubTile(LucideIcons.flag, 'Flags', 'Turn features on', () => push<void>(context, FlagsScreen(p))),
+              HubTile(
+                LucideIcons.globe,
+                'Domains',
+                p.domain ?? 'None yet',
+                () => _open(context, p, 'Domains', (p) => ProjectDomainsTab(project: p)),
+              ),
+              HubTile(
+                LucideIcons.clock,
+                'Cron jobs',
+                crons.isEmpty ? 'None' : '${crons.length} scheduled',
+                () => _open(context, p, 'Cron jobs', CronsBody.new),
+              ),
+            ]),
+            const Section('Protect and configure'),
+            HubGrid([
+              HubTile(
+                LucideIcons.brickWallShield,
+                'Firewall',
+                p.attackMode ? 'Attack mode on' : (security['firewallEnabled'] == true ? 'Rules on' : 'Rules and IPs'),
+                () => push<void>(context, FirewallScreen(p)),
+              ),
+              HubTile(
+                LucideIcons.lock,
+                'Protection',
+                sso ? 'Login required' : 'Open to anyone',
+                () => push<void>(context, ProjectSettingsScreen(p, tab: 'Security')),
+              ),
+              HubTile(
+                LucideIcons.settings2,
+                'Settings',
+                frameworkName(p.framework),
+                () => push<void>(context, ProjectSettingsScreen(p)),
+              ),
+              if (p.link != null)
+                HubTile(LucideIcons.gitBranch, 'Deploy a branch', p.repo ?? '', () => deployBranch(context, p)),
+            ]),
+            const Section('Recent deployments'),
             ...queryState(list, skeleton: const SkeletonList(count: 3, height: 68)),
             if (list.data != null && list.items.isEmpty) Text('No deployments yet.', style: sans(14, color: g.muted)),
             if (list.items.isNotEmpty)
               GList(
                 children: [
-                  for (final x in list.items.take(5).map(Deployment.new))
+                  for (final x in list.items.take(4).map(Deployment.new))
                     DeploymentRow(
                       x,
                       current: x.id == live?.id,
                       onTap: () => push<void>(context, DeploymentScreen(id: x.id, seed: x)),
                     ),
+                  NavRow(
+                    LucideIcons.list,
+                    'All deployments',
+                    onTap: () => _open(
+                      context,
+                      p,
+                      'Deployments',
+                      (p) => DeploymentList(projectId: p.id, currentId: p.production?.id),
+                    ),
+                  ),
                 ],
               ),
-            const Section('Project'),
-            GList(
-              children: [
-                Row2(
-                  'Framework',
-                  trailing: Text(frameworkName(p.framework), style: sans(14, color: g.muted)),
-                ),
-                if (p.repo != null)
-                  Row2(
-                    p.repo!,
-                    leading: Icon(LucideIcons.gitFork, size: 16, color: g.muted),
-                    onTap: p.repoUrl == null ? null : () => openUrl(context, p.repoUrl!),
-                    trailing: p.repoUrl == null ? null : Icon(LucideIcons.externalLink, size: 15, color: g.g700),
-                  ),
-                Row2(
-                  'Project ID',
-                  subtitle: p.id,
-                  onTap: () => copy(context, p.id, 'Project ID copied'),
-                  trailing: Icon(LucideIcons.copy, size: 15, color: g.g700),
-                ),
-              ],
-            ),
           ],
         );
       },
@@ -253,6 +350,146 @@ class _Overview extends StatelessWidget {
 
   /// `targets.production` records can omit the name and project the actions need.
   Deployment _named(Deployment d) => Deployment({...d.j, 'name': p.name, 'projectId': p.id});
+}
+
+class HubTile {
+  const HubTile(this.icon, this.title, this.note, this.onTap);
+  final IconData icon;
+  final String title, note;
+  final VoidCallback onTap;
+}
+
+/// Two columns of tappable tiles.
+class HubGrid extends StatelessWidget {
+  const HubGrid(this.tiles, {super.key});
+  final List<HubTile> tiles;
+  @override
+  Widget build(BuildContext context) {
+    final g = context.g;
+    return StatGrid([
+      for (final t in tiles)
+        GCard(
+          padding: EdgeInsets.all(g.compact ? 12 : 14),
+          onTap: t.onTap,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(t.icon, size: 20, color: g.accent),
+              SizedBox(height: g.compact ? 8 : 14),
+              Text(
+                t.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: sans(14, w: FontWeight.w600, color: g.fg),
+              ),
+              Text(
+                t.note,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: sans(12, color: g.muted),
+              ),
+            ],
+          ),
+        ),
+    ]);
+  }
+}
+
+/// Last seven days of visitors, leading to Analytics.
+class VisitorsCard extends StatelessWidget {
+  const VisitorsCard(this.p, {super.key});
+  final Project p;
+  @override
+  Widget build(BuildContext context) => Panel<List<dynamic>>(
+    cacheKey: 'analytics:${p.id}:card',
+    height: 128,
+    needs: 'This token cannot read Web Analytics for this project.',
+    load: (api) async {
+      final (from, to) = Range.week.window();
+      final r = await api.get(
+        '/v1/query/web-analytics/visits/aggregate',
+        query: {'projectId': p.id, 'since': iso(from), 'until': iso(to), 'by': 'day', 'limit': 100},
+      );
+      return r['data'] as List;
+    },
+    builder: (context, d, _) {
+      final g = context.g;
+      final (from, to) = Range.week.window();
+      final points = fill(from, to, Range.week.step, [
+        for (final r in listOf(d))
+          if (DateTime.tryParse('${r['timestamp']}') case final DateTime t)
+            (t, [double.tryParse('${r['pageviews']}') ?? 0]),
+      ], width: 1);
+      return GCard(
+        onTap: () => push<void>(context, AnalyticsScreen(p)),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Page views, last 7 days', style: sans(13, color: g.muted)),
+                  const SizedBox(height: 4),
+                  CountUp(
+                    points.fold(0.0, (a, x) => a + x.total),
+                    format: compact,
+                    style: sans(26, w: FontWeight.w600, color: g.fg, height: 1.2),
+                  ),
+                ],
+              ),
+            ),
+            SizedBox(width: 130, height: 48, child: Spark(points)),
+          ],
+        ),
+      );
+    },
+  );
+}
+
+class CronsBody extends StatelessWidget {
+  const CronsBody(this.p, {super.key});
+  final Project p;
+  @override
+  Widget build(BuildContext context) {
+    final g = context.g, c = p.j['crons'] is Map ? p.j['crons'] as Map : const {};
+    final list = listOf(c['definitions']);
+    final off = c['disabledAt'] is num && (c['disabledAt'] as num) > ((c['enabledAt'] as num?) ?? 0);
+    return Body(
+      children: [
+        if (off)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Note('Cron jobs are turned off for this project.', color: g.amber, icon: LucideIcons.circlePause),
+          ),
+        if (list.isEmpty)
+          const Empty(
+            icon: LucideIcons.clock,
+            title: 'No cron jobs',
+            text: 'Add them under "crons" in vercel.json and deploy to production.',
+          )
+        else
+          GList(
+            children: [
+              for (final x in list)
+                Row2(
+                  '${x['path']}',
+                  titleStyle: mono(13, w: FontWeight.w500, color: g.fg),
+                  subtitle: cronText('${x['schedule']}'),
+                  leading: Icon(LucideIcons.clock, size: 18, color: g.muted),
+                  trailing: Text('${x['schedule']}', style: mono(12, color: g.g700)),
+                  onTap: () => copy(context, 'https://${x['host']}${x['path']}', 'URL copied'),
+                ),
+            ],
+          ),
+        const SizedBox(height: 12),
+        Text(
+          'They call your production site on schedule. See each run under Logs while it happens.',
+          style: sans(12, color: g.g700),
+        ),
+      ],
+    );
+  }
 }
 
 /// Builds the head of a branch from the connected repository.

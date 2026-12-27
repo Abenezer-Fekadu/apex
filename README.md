@@ -10,6 +10,9 @@ Unofficial; not affiliated with Vercel.
 The app calls `https://api.vercel.com` directly from the device. The token is kept in the Android Keystore / iOS
 Keychain. Environment variable values are never written to disk.
 
+On Android the app checks for finished deployments in the background (every 15 minutes, more often during a build),
+sends notifications and keeps the two home-screen widgets current. No server is involved.
+
 ## Run and test
 
     flutter run
@@ -21,8 +24,10 @@ Keychain. Environment variable values are never written to disk.
 
 1. Raise `version` in `pubspec.yaml` (both the number and the part after `+`) and `appVersion` in `lib/core/updater.dart`.
 2. Commit and push to `main`.
-3. On GitHub, open Actions > Release > Run workflow. Or run `tool/release.sh "What changed"` on a computer that has the
-   signing key.
+
+The push starts the Release workflow, which publishes the new version with the commit message as its notes. You can also
+start it from Actions > Release > Run workflow, or run `tool/release.sh "What changed"` on a computer that has the
+signing key.
 
 The workflow needs one repository secret, `ANDROID_SIGNING`, holding the signing key and its password:
 

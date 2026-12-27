@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
 import 'query.dart';
+import 'theme.dart';
 
 /// Somewhere a token can act: a team, or the personal account (id == null).
 class Scope {
@@ -90,6 +91,8 @@ class KeychainStore implements SecretStore {
 class Session extends ChangeNotifier {
   Session(this._store, this.prefs, {this._client}) {
     themeMode = prefs.getString('theme') ?? 'system';
+    final raw = prefs.getString('look');
+    if (raw != null) look = Look.fromJson(jsonDecode(raw) as Json);
   }
 
   final SecretStore _store;
@@ -102,6 +105,7 @@ class Session extends ChangeNotifier {
   Api? api;
   late QueryCache cache = QueryCache(prefs, '');
   String themeMode = 'system';
+  Look look = const Look();
 
   bool get signedIn => api != null;
 
@@ -256,6 +260,19 @@ class Session extends ChangeNotifier {
     if (account == a) _activate(accounts.first, accounts.first.scopes.first);
     notifyListeners();
     await _save();
+  }
+
+  void setLook(Look v) {
+    look = v;
+    prefs.setString('look', jsonEncode(v.toJson()));
+    notifyListeners();
+  }
+
+  /// Projects kept at the top, by id, for the current scope.
+  List<String> get pins => prefs.getStringList('pins:${scope?.id ?? 'me'}') ?? const [];
+  void pin(String id, bool on) {
+    prefs.setStringList('pins:${scope?.id ?? 'me'}', [...pins.where((p) => p != id), if (on) id]);
+    notifyListeners();
   }
 
   void setTheme(String mode) {
