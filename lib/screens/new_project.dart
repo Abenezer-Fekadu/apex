@@ -40,11 +40,18 @@ class _NewProjectScreenState extends State<NewProjectScreen> {
       key: ValueKey(_provider),
       create: () {
         final api = session.api!, p = _provider;
-        return Query<List<dynamic>>(
-          session.cache,
-          'git:$p',
-          () async => listOf(await api.get('/v1/integrations/git-namespaces', query: {'provider': p})),
-        );
+        return Query<List<dynamic>>(session.cache, 'git:$p', () async {
+          try {
+            // Git accounts belong to the user, and Vercel refuses this request when it names a team.
+            return listOf(await api.get('/v1/integrations/git-namespaces', query: {'provider': p}, scoped: false));
+          } on ApiException catch (e) {
+            if (!e.forbidden || e.invalidToken) rethrow;
+            // A token limited to one team may not read the user's Git accounts, but can still search repositories.
+            return [
+              {'slug': 'All repositories'},
+            ];
+          }
+        });
       },
       builder: (context, spaces) {
         final all = listOf(spaces.data);
