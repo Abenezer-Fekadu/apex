@@ -6,10 +6,13 @@ import 'package:share_plus/share_plus.dart';
 
 import '../core/api.dart';
 import '../core/format.dart';
+import '../core/logs.dart';
+import '../core/numbers.dart';
 import '../core/query.dart';
 import '../core/theme.dart';
 import '../widgets/motion.dart';
 import '../widgets/page.dart';
+import '../widgets/panel.dart';
 import '../widgets/ui.dart';
 
 class LogLine {
@@ -455,44 +458,61 @@ List<TextSpan> marked(String text, String term, Geist g) {
 }
 
 class RuntimeLogsScreen extends StatelessWidget {
-  const RuntimeLogsScreen({super.key, required this.projectId, required this.deployment});
-  final String projectId;
-  final Deployment deployment;
+  const RuntimeLogsScreen(this.project, this.live, {super.key});
+  final Project project;
+  final Deployment live;
   @override
   Widget build(BuildContext context) => Screen(
-    title: 'Runtime logs',
-    subtitle: deployment.url,
+    title: 'Logs',
+    subtitle: project.name,
     below: const SizedBox(),
-    body: RuntimeLogs(projectId: projectId, deploymentId: deployment.id),
+    body: RuntimeLogs(projectId: project.id, liveId: live.id),
   );
 }
 
-/// Live request and function logs for one deployment.
+/// Requests and function output, with what Vercel still has of the past.
 class RuntimeLogs extends StatefulWidget {
-  const RuntimeLogs({super.key, required this.projectId, required this.deploymentId});
-  final String projectId, deploymentId;
+  const RuntimeLogs({super.key, required this.projectId, required this.liveId, this.only = false});
+
+  /// [liveId] is the deployment whose output is followed live.
+  final String projectId, liveId;
+
+  /// Leaves out the other deployments of the project.
+  final bool only;
   @override
   State<RuntimeLogs> createState() => _RuntimeLogsState();
 }
 
 class _RuntimeLogsState extends State<RuntimeLogs> with WidgetsBindingObserver {
   final _api = session.api!;
+  final _plan = session.scope?.plan;
   final _rows = <Json>[];
   final _seen = <String>{};
   final _search = TextEditingController();
   StreamSubscription<Json>? _sub;
   Object? _error;
-  bool _live = false;
+  String? _notice;
+  bool _live = true, _loading = false;
+  LogKind _kind = LogKind.requests;
+  LogPage? _page;
   String _show = '';
   final _open = <String>{};
 
+  /// Counts views, so an answer for the one just left is dropped.
+  int _turn = 0;
+  Timer? _again;
+
   /// Lines are buffered and painted a few times a second, however fast they arrive.
   Timer? _paint;
+
+  /// Vercel keeps the past of team projects only.
+  bool get _past => _api.teamId != null;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    if (!_past) _kind = LogKind.output;
     _start();
   }
 
@@ -500,36 +520,151 @@ class _RuntimeLogsState extends State<RuntimeLogs> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _paint?.cancel();
+    _again?.cancel();
     _sub?.cancel();
     _search.dispose();
     super.dispose();
   }
 
+  bool _away = false;
   @override
   void didChangeAppLifecycleState(AppLifecycleState s) {
-    if (s == AppLifecycleState.paused && _live) _stop();
+    if (s == AppLifecycleState.paused && _live) {
+      _away = true;
+      _stop();
+    } else if (s == AppLifecycleState.resumed && _away) {
+      _away = false;
+      _resume();
+    }
   }
 
-  void _start() {
+  void _add(Iterable<Json> rows, {bool older = false}) {
+    for (final r in rows) {
+      final known = !_seen.add('${r['rowId']}');
+      // A live line and its record have different IDs.
+      final twin = _kind == LogKind.output && !_seen.add(logPrint(r));
+      if (known || twin) continue;
+      older ? _rows.add(r) : _rows.insert(0, r);
+    }
+    while (!older && _rows.length > 2000) {
+      final r = _rows.removeLast();
+      _seen
+        ..remove('${r['rowId']}')
+        ..remove(logPrint(r));
+    }
+  }
+
+  Future<void> _start() async {
+    final turn = ++_turn;
+    _again?.cancel();
     _sub?.cancel();
     setState(() {
       _live = true;
-      _error = null;
+      _error = _notice = _page = null;
+      _rows.clear();
+      _seen.clear();
+      _open.clear();
+      _loading = _past;
     });
+    if (_past) {
+      try {
+        final p = await _read();
+        if (!mounted || turn != _turn) return;
+        setState(() {
+          _page = p;
+          _add(p.rows, older: true);
+        });
+      } catch (e) {
+        if (!mounted || turn != _turn) return;
+        setState(() => _error = e);
+      } finally {
+        if (mounted && turn == _turn) setState(() => _loading = false);
+      }
+    }
+    if (_live) _resume();
+  }
+
+  Future<LogPage> _read({DateTime? after, LogPage? more}) => readLogs(
+    _api,
+    _kind,
+    projectId: widget.projectId,
+    deploymentId: widget.only ? widget.liveId : null,
+    plan: _plan,
+    after: after,
+    more: more,
+    without: _page?.without ?? const {},
+  );
+
+  /// Follows what happens from now on: requests are asked for again and again, output is streamed.
+  void _resume() {
+    setState(() => _live = true);
+    if (_kind == LogKind.output) {
+      // Whatever was printed while nobody listened.
+      if (_page != null && _rows.isNotEmpty) unawaited(_catchUp());
+      return _listen();
+    }
+    if (_page != null) _again = Timer(const Duration(seconds: 10), () => _poll(_turn));
+  }
+
+  Future<void> _catchUp() async {
+    final turn = _turn;
+    try {
+      final p = await _read(after: DateTime.fromMillisecondsSinceEpoch(_rows.first['timestampInMs'] as int));
+      if (!mounted || turn != _turn) return;
+      setState(() => _merge(p.rows));
+    } catch (_) {
+      // The live stream goes on; only the gap stays.
+    }
+  }
+
+  void _merge(List<Json> rows) {
+    _add(rows.reversed);
+    _rows.sort((a, b) => (b['timestampInMs'] as int).compareTo(a['timestampInMs'] as int));
+  }
+
+  Future<void> _poll(int turn) async {
+    var wait = const Duration(seconds: 10);
+    try {
+      // Requests are recorded with a delay, so the last minute is read again; known ones are skipped.
+      final last = _rows.isEmpty
+          ? _page!.since
+          : DateTime.fromMillisecondsSinceEpoch(_rows.first['timestampInMs'] as int);
+      final p = await _read(after: last.subtract(const Duration(minutes: 1)));
+      if (!mounted || turn != _turn) return;
+      setState(() {
+        _error = null;
+        _merge(p.rows);
+      });
+    } catch (e) {
+      if (!mounted || turn != _turn) return;
+      wait = const Duration(minutes: 1);
+      if (_rows.isEmpty) setState(() => _error = e);
+    }
+    if (_live) _again = Timer(wait, () => _poll(turn));
+  }
+
+  void _listen() {
+    final turn = _turn, began = DateTime.now();
+    _sub?.cancel();
     _sub = _api
-        .stream('/v1/projects/${widget.projectId}/deployments/${widget.deploymentId}/runtime-logs')
+        .stream('/v1/projects/${widget.projectId}/deployments/${widget.liveId}/runtime-logs')
         .listen(
           (r) {
-            if (r['source'] == 'delimiter' || !_seen.add('${r['rowId']}')) return;
-            _rows.insert(0, r);
-            if (_rows.length > 1000) _seen.remove('${_rows.removeLast()['rowId']}');
+            if (r['source'] == 'delimiter') {
+              // Vercel says here why it stops, such as a limit of the plan.
+              _notice = '${r['message'] ?? ''}'.trim();
+              return;
+            }
+            // Requests have their own view, which also knows the ones answered without a function.
+            if (_past && '${r['message'] ?? ''}'.trim().isEmpty) return;
+            _add([r]);
             _paint ??= Timer(const Duration(milliseconds: 150), () {
               _paint = null;
               if (mounted) setState(() {});
             });
           },
           onError: (Object e) {
-            if (mounted) {
+            if (mounted && turn == _turn) {
               setState(() {
                 _error = e;
                 _live = false;
@@ -537,14 +672,64 @@ class _RuntimeLogsState extends State<RuntimeLogs> with WidgetsBindingObserver {
             }
           },
           onDone: () {
-            if (mounted) setState(() => _live = false);
+            if (!mounted || turn != _turn || !_live) return;
+            // Vercel ends every stream after five minutes; go on unless it gave a reason or hung up at once.
+            final soon = DateTime.now().difference(began) < const Duration(seconds: 20);
+            if ((_notice ?? '').isEmpty && !soon) return _resume();
+            setState(() => _live = false);
           },
         );
   }
 
   void _stop() {
     _sub?.cancel();
+    _again?.cancel();
     if (mounted) setState(() => _live = false);
+  }
+
+  void _pick(LogKind k) {
+    if (k == _kind) return;
+    _kind = k;
+    _show = '';
+    _start();
+  }
+
+  Future<void> _older() async {
+    final turn = _turn, p = _page;
+    if (p?.next == null || _loading) return;
+    setState(() => _loading = true);
+    try {
+      final n = await _read(more: p);
+      if (!mounted || turn != _turn) return;
+      setState(() {
+        _page = n;
+        _add(n.rows, older: true);
+      });
+    } catch (e) {
+      if (mounted && turn == _turn) toast(context, messageOf(e), error: true);
+    } finally {
+      if (mounted && turn == _turn) setState(() => _loading = false);
+    }
+  }
+
+  String get _status {
+    if (_loading && _rows.isEmpty) return 'Loading';
+    final p = _page;
+    final since = p == null
+        ? ''
+        : ' Since ${DateTime.now().difference(p.since).inHours >= 20 ? 'yesterday, ' : ''}'
+              '${clock(p.since.millisecondsSinceEpoch).substring(0, 5)}.';
+    return '${_live ? 'Live.' : 'Paused.'}$since Tap a row to open it';
+  }
+
+  String get _nothing {
+    if (_loading) return 'Loading…';
+    if (_error != null) return '';
+    if (_kind == LogKind.requests) {
+      return 'No requests recorded yet. Open your site and they show up here within a minute.';
+    }
+    return 'No output. Only functions and middleware print here, so a site made of plain files stays empty.'
+        '${_past ? ' See Requests for its visits.' : ''}';
   }
 
   static bool _bad(Json r) =>
@@ -562,30 +747,53 @@ class _RuntimeLogsState extends State<RuntimeLogs> with WidgetsBindingObserver {
             _ => true,
           },
         )
-        .where((r) => term.isEmpty || '${r['requestPath']} ${r['message']} ${r['domain']}'.toLowerCase().contains(term))
+        .where(
+          (r) =>
+              term.isEmpty ||
+              '${r['requestPath']} ${r['message'] ?? ''} ${r['domain']} ${r['responseStatusCode']}'
+                  .toLowerCase()
+                  .contains(term),
+        )
         .toList();
     return Column(
       children: [
+        if (_past)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(gutter, 4, gutter, 0),
+            child: Segments<LogKind>(
+              options: const {LogKind.requests: 'Requests', LogKind.output: 'Output'},
+              value: _kind,
+              onTap: _pick,
+            ),
+          ),
         LogToolbar(
           search: _search,
-          hint: 'Filter by path or message',
+          hint: _kind == LogKind.requests ? 'Filter by path or status' : 'Filter by path or message',
           onChanged: () => setState(() {}),
-          levels: {'': 'All ${_rows.length}', 'bad': 'Problems ${_rows.where(_bad).length}', 'log': 'With output'},
+          levels: {
+            '': 'All ${_rows.length}',
+            'bad': 'Problems ${_rows.where(_bad).length}',
+            if (!_past) 'log': 'With output',
+          },
           level: _show,
           onLevel: (v) => setState(() => _show = v),
           extra: IconBtn(
             _live ? LucideIcons.pause : LucideIcons.play,
             label: _live ? 'Pause' : 'Resume',
             size: 19,
-            onTap: _live ? _stop : _start,
+            onTap: _live ? _stop : () => _page == null && _past ? _start() : _resume(),
           ),
           onShare: rows.isEmpty ? null : () => shareLogs(context, rows.reversed.map(_plain).join('\n')),
         ),
         if (_error != null)
           Padding(
             padding: const EdgeInsets.fromLTRB(gutter, 12, gutter, 0),
-            child: ErrorNote(_error!, onRetry: _start),
+            child: refused(_error!)
+                ? Locked('Your plan or token cannot read these logs.', detail: messageOf(_error!))
+                : ErrorNote(_error!, onRetry: _start),
           ),
+        if ((_notice ?? '').isNotEmpty && !_live)
+          Padding(padding: const EdgeInsets.fromLTRB(gutter, 12, gutter, 0), child: Note(_notice!)),
         Padding(
           padding: const EdgeInsets.fromLTRB(gutter, 10, gutter, 10),
           child: Row(
@@ -593,10 +801,7 @@ class _RuntimeLogsState extends State<RuntimeLogs> with WidgetsBindingObserver {
               StatusDot(_live ? 'READY' : 'CANCELED'),
               const SizedBox(width: 8),
               Expanded(
-                child: Text(
-                  _live ? 'Live. Newest first, tap a row to open it' : 'Paused',
-                  style: sans(12, color: g.muted),
-                ),
+                child: Text(_status, style: sans(12, color: g.muted)),
               ),
               if (_rows.isNotEmpty)
                 Press(
@@ -619,11 +824,7 @@ class _RuntimeLogsState extends State<RuntimeLogs> with WidgetsBindingObserver {
                   child: Padding(
                     padding: const EdgeInsets.all(32),
                     child: Text(
-                      _rows.isEmpty
-                          ? (_live
-                                ? 'Listening. New requests to this deployment show up here.\nEarlier logs are not part of Vercel’s public API.'
-                                : 'No logs received.')
-                          : 'Nothing matches this filter.',
+                      _rows.isEmpty ? _nothing : 'Nothing matches this filter.',
                       textAlign: TextAlign.center,
                       style: sans(14, color: g.muted),
                     ),
@@ -631,9 +832,15 @@ class _RuntimeLogsState extends State<RuntimeLogs> with WidgetsBindingObserver {
                 )
               : ListView.separated(
                   padding: EdgeInsets.only(bottom: 24 + MediaQuery.paddingOf(context).bottom),
-                  itemCount: rows.length,
+                  itemCount: rows.length + (_page?.next == null ? 0 : 1),
                   separatorBuilder: (_, _) => const Hairline(),
                   itemBuilder: (c, i) {
+                    if (i == rows.length) {
+                      return Padding(
+                        padding: const EdgeInsets.all(gutter),
+                        child: GButton('Load earlier ones', expand: true, onTap: _loading ? null : _older),
+                      );
+                    }
                     final id = '${rows[i]['rowId']}';
                     return _RuntimeRow(
                       key: ValueKey(id),
@@ -745,8 +952,12 @@ class _RuntimeRow extends StatelessWidget {
                   if (r['messageTruncated'] == true)
                     Text('Vercel shortened this message.', style: sans(12, color: g.amber)),
                   KV('Host', Text('${r['domain']}')),
-                  KV('Source', Text(stateLabel('${r['source']}'.replaceAll('-', ' ').toUpperCase()))),
-                  KV('Level', Text('${r['level']}')),
+                  if ('${r['source'] ?? ''}'.isNotEmpty)
+                    KV('Source', Text(stateLabel('${r['source']}'.replaceAll(RegExp('[-_]'), ' ').toUpperCase()))),
+                  if (r['level'] != null) KV('Level', Text('${r['level']}')),
+                  if ('${r['cacheResult'] ?? ''}'.isNotEmpty) KV('Cache', Text('${r['cacheResult']}')),
+                  if ('${r['clientIpCountry'] ?? ''}'.isNotEmpty) KV('From', Text(country('${r['clientIpCountry']}'))),
+                  if ('${r['wafAction'] ?? ''}'.isNotEmpty) KV('Firewall', Text('${r['wafAction']}')),
                   KV('Time', Text(clock(r['timestampInMs'] as num? ?? 0, millis: true))),
                   const SizedBox(height: 8),
                   Row(
@@ -763,7 +974,7 @@ class _RuntimeRow extends StatelessWidget {
                           'Open URL',
                           small: true,
                           icon: LucideIcons.externalLink,
-                          onTap: () => openUrl(context, '${r['domain']}${r['requestPath']}'),
+                          onTap: () => openUrl(context, 'https://${r['domain']}${r['requestPath']}'),
                         ),
                     ],
                   ),

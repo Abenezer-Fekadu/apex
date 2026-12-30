@@ -177,7 +177,7 @@ class _DeploymentScreenState extends State<DeploymentScreen> {
                     1 => BuildLogs(id: d.id, active: d.active, full: true),
                     2 =>
                       d.ready && d.projectId != null
-                          ? RuntimeLogs(projectId: d.projectId!, deploymentId: d.id)
+                          ? RuntimeLogs(projectId: d.projectId!, liveId: d.id, only: true)
                           : const Body(
                               children: [
                                 Empty(

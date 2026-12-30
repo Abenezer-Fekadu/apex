@@ -261,10 +261,10 @@ class _Overview extends StatelessWidget {
               HubTile(
                 LucideIcons.scrollText,
                 'Logs',
-                'Live requests',
+                'Requests and output',
                 () => live == null
                     ? toast(context, 'Logs appear once something is live')
-                    : push<void>(context, RuntimeLogsScreen(projectId: p.id, deployment: live)),
+                    : push<void>(context, RuntimeLogsScreen(p, live)),
               ),
             ]),
             const Section('Ship'),
@@ -530,7 +530,9 @@ class CronsBody extends StatelessWidget {
           ),
         const SizedBox(height: 12),
         Text(
-          'They call your production site on schedule. See each run under Logs while it happens.',
+          list.isEmpty
+              ? 'A cron job calls one of your functions on schedule, so a site without functions has nothing to call.'
+              : 'They call your production site on schedule. Each run shows up under Logs.',
           style: sans(12, color: g.g700),
         ),
       ],

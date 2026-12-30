@@ -13,7 +13,7 @@ import 'api.dart';
 import 'session.dart';
 
 /// Kept equal to the version in pubspec.yaml (a test checks it).
-const appVersion = '2.2.0';
+const appVersion = '2.2.1';
 
 const updateRepo = String.fromEnvironment('UPDATE_REPO', defaultValue: 'Abenezer-Fekadu/apex');
 const _updateApi = String.fromEnvironment('UPDATE_API', defaultValue: 'https://api.github.com');

@@ -158,7 +158,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
             load: (api) async =>
                 (await api.get(
                       '/v1/query/web-analytics/visits/aggregate',
-                      query: _q(0, _range.step.inHours >= 24 ? 'day' : 'hour', 1000),
+                      query: _q(0, _range.step.inHours >= 24 ? 'day' : 'hour', 100),
                     ))['data']
                     as List,
             builder: (_, d, _) {
