@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/api.dart';
@@ -105,7 +106,7 @@ class _BodyState extends State<Body> {
 }
 
 /// A pushed screen: back button, title, actions, optional strip below.
-class Screen extends StatelessWidget {
+class Screen extends StatefulWidget {
   const Screen({
     super.key,
     required this.title,
@@ -115,6 +116,7 @@ class Screen extends StatelessWidget {
     this.subtitle,
     this.leading,
     this.light,
+    this.fade = true,
   });
   final String title;
 
@@ -124,54 +126,108 @@ class Screen extends StatelessWidget {
   final Widget body;
   final List<Widget> actions;
   final Widget? below, leading;
+
+  /// Whether [body] scrolls under the header.
+  final bool fade;
+  @override
+  State<Screen> createState() => _ScreenState();
+}
+
+/// Lets part of a screen take all of it: the header, tabs and Android's bars go away until it is left.
+class FullScreen extends InheritedNotifier<ValueNotifier<bool>> {
+  const FullScreen({super.key, required super.notifier, required super.child});
+  static ValueNotifier<bool>? of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<FullScreen>()?.notifier;
+}
+
+class _ScreenState extends State<Screen> {
+  final _full = ValueNotifier(false);
+
+  /// Before Android 10 there is no edge-to-edge mode, so the bars are asked for by name first.
+  static void _bars() {
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual, overlays: SystemUiOverlay.values);
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _full.addListener(() {
+      _full.value ? SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky) : _bars();
+      setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    if (_full.value) _bars();
+    _full.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
+    final Screen(:title, :light, :subtitle, :body, :actions, :below, :leading, :fade) = widget;
     final g = context.g;
     final content = SafeArea(
       bottom: false,
       child: Column(
         children: [
-          SizedBox(
-            height: 64,
-            child: Row(
-              children: [
-                const SizedBox(width: 4),
-                IconBtn(LucideIcons.arrowLeft, label: 'Back', onTap: () => Navigator.maybePop(context)),
-                const SizedBox(width: 4),
-                if (leading != null) ...[leading!, const SizedBox(width: 10)],
-                Expanded(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: sans(19, w: FontWeight.w500, color: g.fg, height: 1.25),
-                      ),
-                      if (subtitle != null)
+          Expand(
+            open: !_full.value,
+            child: SizedBox(
+              height: 64,
+              child: Row(
+                children: [
+                  const SizedBox(width: 4),
+                  IconBtn(LucideIcons.arrowLeft, label: 'Back', onTap: () => Navigator.maybePop(context)),
+                  const SizedBox(width: 4),
+                  if (leading != null) ...[leading, const SizedBox(width: 10)],
+                  Expanded(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
                         Text(
-                          subtitle!,
+                          title,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: sans(12, color: g.muted, height: 1.25),
+                          style: sans(19, w: FontWeight.w500, color: g.fg, height: 1.25),
                         ),
-                    ],
+                        if (subtitle != null)
+                          Text(
+                            subtitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: sans(12, color: g.muted, height: 1.25),
+                          ),
+                      ],
+                    ),
                   ),
-                ),
-                ...actions,
-                const SizedBox(width: 8),
-              ],
+                  ...actions,
+                  const SizedBox(width: 8),
+                ],
+              ),
             ),
           ),
-          ?below,
-          Expanded(child: TopFade(child: body)),
+          if (below != null) Expand(open: !_full.value, child: below),
+          Expanded(
+            child: FullScreen(
+              notifier: _full,
+              child: fade ? TopFade(child: body) : body,
+            ),
+          ),
         ],
       ),
     );
-    return Scaffold(
-      body: light == null ? content : Ambient(colors: light!, child: content),
+    return PopScope(
+      canPop: !_full.value,
+      onPopInvokedWithResult: (left, _) {
+        if (!left) _full.value = false;
+      },
+      child: Scaffold(
+        body: light == null ? content : Ambient(colors: light, child: content),
+      ),
     );
   }
 }

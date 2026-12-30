@@ -23,6 +23,9 @@ void main() {
         );
         if ((b['select'] as List).contains('cacheResult')) return no(400, 'field "cacheResult" is not available');
         final t = b['timeRange'] as Map;
+        if (t.values.any((v) => !RegExp(r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$').hasMatch('$v'))) {
+          return no(400, 'timeRange.start: Expected an RFC 3339 timestamp with at most millisecond precision');
+        }
         if (DateTime.parse(t['end'] as String).difference(DateTime.parse(t['start'] as String)).inHours > 1) {
           return no(402, 'too long');
         }
@@ -37,7 +40,14 @@ void main() {
         );
       }),
     );
-    final p = await readLogs(api, LogKind.requests, projectId: 'prj', deploymentId: 'dpl_1', plan: 'hobby');
+    final p = await readLogs(
+      api,
+      LogKind.requests,
+      projectId: 'prj',
+      deploymentId: 'dpl_1',
+      plan: 'hobby',
+      now: DateTime(2026, 1, 1, 0, 0, 0, 1, 234),
+    );
     expect(p.until.difference(p.since), const Duration(hours: 1));
     expect(p.without, {'cacheResult'});
     expect(p.next, 'c');

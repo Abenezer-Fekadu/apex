@@ -167,6 +167,7 @@ class _DeploymentScreenState extends State<DeploymentScreen> {
         light: d == null ? null : (stateColor(context.g, d.state), pairOf(d.name).$1),
         actions: [if (d != null) IconBtn(LucideIcons.ellipsis, label: 'More actions', onTap: () => _more(context, d))],
         below: GTabs(tabs: _tabs, index: _tab, onTap: (i) => setState(() => _tab = i)),
+        fade: _tab != 1 && _tab != 2,
         body: d == null
             ? Body(children: queryState(q, skeleton: const SkeletonList(count: 3)))
             : Swap(

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:material_ui/material_ui.dart';
 import 'package:share_plus/share_plus.dart';
 
@@ -192,67 +193,77 @@ class _BuildLogsState extends State<BuildLogs> {
     final counts = {
       for (final k in const ['error', 'warning']) k: _count(k),
     };
-    return Column(
-      children: [
-        LogToolbar(
-          search: _search,
-          hint: 'Search ${_lines.length} lines…',
-          onChanged: () => setState(() {}),
-          levels: {'': 'All', 'error': 'Errors ${counts['error']}', 'warning': 'Warnings ${counts['warning']}'},
-          level: _level,
-          onLevel: (v) => setState(() => _level = v),
-          wrap: _wrap,
-          onWrap: () => setState(() => _wrap = !_wrap),
-          onShare: match.isEmpty
-              ? null
-              : () => shareLogs(context, match.map((m) => '${clock(m.$2.at)}  ${m.$2.text}').join('\n')),
-        ),
-        if (_error != null)
-          Padding(
-            padding: const EdgeInsets.all(gutter),
-            child: ErrorNote(_error!, onRetry: _load),
-          ),
-        Expanded(
-          child: match.isEmpty
-              ? Center(
-                  child: Text(_lines.isEmpty ? _nothing : 'No lines match.', style: sans(14, color: g.muted)),
-                )
-              : Stack(
-                  children: [
-                    Scrollbar(
-                      controller: _scroll,
-                      interactive: true,
-                      child: ListView.builder(
+    return _Room(
+      controls: LogToolbar(
+        search: _search,
+        hint: 'Search ${_lines.length} lines…',
+        onChanged: () => setState(() {}),
+        levels: {'': 'All', 'error': 'Errors ${counts['error']}', 'warning': 'Warnings ${counts['warning']}'},
+        level: _level,
+        onLevel: (v) => setState(() => _level = v),
+        wrap: _wrap,
+        onWrap: () => setState(() => _wrap = !_wrap),
+        onShare: match.isEmpty
+            ? null
+            : () => shareLogs(context, match.map((m) => '${clock(m.$2.at)}  ${m.$2.text}').join('\n')),
+      ),
+      child: Column(
+        children: [
+          if (_error != null)
+            Padding(
+              padding: const EdgeInsets.all(gutter),
+              child: ErrorNote(_error!, onRetry: _load),
+            ),
+          Expanded(
+            child: match.isEmpty
+                ? Center(
+                    child: Text(_lines.isEmpty ? _nothing : 'No lines match.', style: sans(14, color: g.muted)),
+                  )
+                : Stack(
+                    children: [
+                      Scrollbar(
                         controller: _scroll,
-                        padding: EdgeInsets.only(top: 8, bottom: 90 + MediaQuery.paddingOf(context).bottom),
-                        itemCount: match.length,
-                        itemBuilder: (_, i) => LogText(
-                          match[i].$2,
-                          number: match[i].$1,
-                          term: term,
-                          wrap: _wrap || _open.contains(match[i].$1),
-                          onTap: () => setState(() {
-                            if (!_open.remove(match[i].$1)) _open.add(match[i].$1);
-                          }),
-                          onLongPress: () => copy(context, match[i].$2.text, 'Line copied'),
+                        interactive: true,
+                        child: ListView.builder(
+                          controller: _scroll,
+                          padding: EdgeInsets.only(top: 8, bottom: 90 + MediaQuery.paddingOf(context).bottom),
+                          itemCount: match.length,
+                          itemBuilder: (_, i) => LogText(
+                            match[i].$2,
+                            number: match[i].$1,
+                            term: term,
+                            wrap: _wrap || _open.contains(match[i].$1),
+                            onTap: () => setState(() {
+                              if (!_open.remove(match[i].$1)) _open.add(match[i].$1);
+                            }),
+                            onLongPress: () => copy(context, match[i].$2.text, 'Line copied'),
+                          ),
                         ),
                       ),
-                    ),
-                    Positioned(
-                      right: 16,
-                      bottom: 16 + MediaQuery.paddingOf(context).bottom,
-                      child: Column(
-                        children: [
-                          _Jump(LucideIcons.arrowUp, 'Go to the start', () => _to(0)),
-                          const SizedBox(height: 8),
-                          _Jump(LucideIcons.arrowDown, 'Go to the end', () => _to(double.infinity)),
-                        ],
+                      Positioned(
+                        right: 16,
+                        bottom: 16 + MediaQuery.paddingOf(context).bottom,
+                        child: Column(
+                          children: [
+                            if (FullScreen.of(context)?.value == true) ...[
+                              _Jump(
+                                LucideIcons.minimize2,
+                                'Leave full screen',
+                                () => FullScreen.of(context)?.value = false,
+                              ),
+                              const SizedBox(height: 8),
+                            ],
+                            _Jump(LucideIcons.arrowUp, 'Go to the start', () => _to(0)),
+                            const SizedBox(height: 8),
+                            _Jump(LucideIcons.arrowDown, 'Go to the end', () => _to(double.infinity)),
+                          ],
+                        ),
                       ),
-                    ),
-                  ],
-                ),
-        ),
-      ],
+                    ],
+                  ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -307,6 +318,56 @@ Future<void> shareLogs(BuildContext context, String text) => menu(context, 'Thes
   }),
 ]);
 
+/// Makes room for the lines: the controls slide away while reading on and return when scrolling back.
+class _Room extends StatefulWidget {
+  const _Room({required this.controls, required this.child});
+  final Widget controls, child;
+  @override
+  State<_Room> createState() => _RoomState();
+}
+
+class _RoomState extends State<_Room> {
+  bool _away = false;
+  @override
+  Widget build(BuildContext context) => Column(
+    children: [
+      ClipRect(
+        child: Expand(open: !_away && FullScreen.of(context)?.value != true, child: widget.controls),
+      ),
+      Expanded(
+        child: NotificationListener<UserScrollNotification>(
+          onNotification: (n) {
+            // A short list would jump, as it fits once the controls are gone.
+            final long = n.metrics.maxScrollExtent > 400;
+            final away = switch (n.direction) {
+              ScrollDirection.reverse => long,
+              ScrollDirection.forward => false,
+              ScrollDirection.idle => _away,
+            };
+            if (n.metrics.axis == Axis.vertical && away != _away) setState(() => _away = away);
+            return false;
+          },
+          child: widget.child,
+        ),
+      ),
+    ],
+  );
+}
+
+/// The way out of full screen.
+class _Leave extends StatelessWidget {
+  const _Leave();
+  @override
+  Widget build(BuildContext context) => FullScreen.of(context)?.value != true
+      ? const SizedBox()
+      : IconBtn(
+          LucideIcons.minimize2,
+          label: 'Leave full screen',
+          size: 18,
+          onTap: () => FullScreen.of(context)?.value = false,
+        );
+}
+
 /// Search, level filter, wrapping and export, shared by both log viewers.
 class LogToolbar extends StatelessWidget {
   const LogToolbar({
@@ -355,6 +416,13 @@ class LogToolbar extends StatelessWidget {
                 ),
               ?extra,
               IconBtn(LucideIcons.share, label: 'Copy or share', size: 19, color: g.muted, onTap: onShare),
+              IconBtn(
+                LucideIcons.maximize2,
+                label: 'Full screen',
+                size: 19,
+                color: g.muted,
+                onTap: () => FullScreen.of(context)?.value = true,
+              ),
             ],
           ),
           const SizedBox(height: 10),
@@ -465,7 +533,7 @@ class RuntimeLogsScreen extends StatelessWidget {
   Widget build(BuildContext context) => Screen(
     title: 'Logs',
     subtitle: project.name,
-    below: const SizedBox(),
+    fade: false,
     body: RuntimeLogs(projectId: project.id, liveId: live.id),
   );
 }
@@ -714,12 +782,13 @@ class _RuntimeLogsState extends State<RuntimeLogs> with WidgetsBindingObserver {
 
   String get _status {
     if (_loading && _rows.isEmpty) return 'Loading';
+    if (_error != null && _rows.isEmpty) return 'Not loaded';
     final p = _page;
     final since = p == null
         ? ''
         : ' Since ${DateTime.now().difference(p.since).inHours >= 20 ? 'yesterday, ' : ''}'
               '${clock(p.since.millisecondsSinceEpoch).substring(0, 5)}.';
-    return '${_live ? 'Live.' : 'Paused.'}$since Tap a row to open it';
+    return '${_live ? 'Live.' : 'Paused.'}$since${_rows.isEmpty ? '' : ' Tap a row to open it'}';
   }
 
   String get _nothing {
@@ -755,107 +824,114 @@ class _RuntimeLogsState extends State<RuntimeLogs> with WidgetsBindingObserver {
                   .contains(term),
         )
         .toList();
-    return Column(
-      children: [
-        if (_past)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(gutter, 4, gutter, 0),
-            child: Segments<LogKind>(
-              options: const {LogKind.requests: 'Requests', LogKind.output: 'Output'},
-              value: _kind,
-              onTap: _pick,
-            ),
-          ),
-        LogToolbar(
-          search: _search,
-          hint: _kind == LogKind.requests ? 'Filter by path or status' : 'Filter by path or message',
-          onChanged: () => setState(() {}),
-          levels: {
-            '': 'All ${_rows.length}',
-            'bad': 'Problems ${_rows.where(_bad).length}',
-            if (!_past) 'log': 'With output',
-          },
-          level: _show,
-          onLevel: (v) => setState(() => _show = v),
-          extra: IconBtn(
-            _live ? LucideIcons.pause : LucideIcons.play,
-            label: _live ? 'Pause' : 'Resume',
-            size: 19,
-            onTap: _live ? _stop : () => _page == null && _past ? _start() : _resume(),
-          ),
-          onShare: rows.isEmpty ? null : () => shareLogs(context, rows.reversed.map(_plain).join('\n')),
-        ),
-        if (_error != null)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(gutter, 12, gutter, 0),
-            child: refused(_error!)
-                ? Locked('Your plan or token cannot read these logs.', detail: messageOf(_error!))
-                : ErrorNote(_error!, onRetry: _start),
-          ),
-        if ((_notice ?? '').isNotEmpty && !_live)
-          Padding(padding: const EdgeInsets.fromLTRB(gutter, 12, gutter, 0), child: Note(_notice!)),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(gutter, 10, gutter, 10),
-          child: Row(
-            children: [
-              StatusDot(_live ? 'READY' : 'CANCELED'),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(_status, style: sans(12, color: g.muted)),
+    return _Room(
+      controls: Column(
+        children: [
+          if (_past)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(gutter, 4, gutter, 0),
+              child: Segments<LogKind>(
+                options: const {LogKind.requests: 'Requests', LogKind.output: 'Output'},
+                value: _kind,
+                onTap: _pick,
               ),
-              if (_rows.isNotEmpty)
-                Press(
-                  onTap: () => setState(() {
-                    _rows.clear();
-                    _open.clear();
-                  }),
-                  child: Text(
-                    'Clear',
-                    style: sans(13, w: FontWeight.w500, color: g.muted),
-                  ),
-                ),
-            ],
+            ),
+          LogToolbar(
+            search: _search,
+            hint: _kind == LogKind.requests ? 'Filter by path or status' : 'Filter by path or message',
+            onChanged: () => setState(() {}),
+            levels: {
+              '': 'All ${_rows.length}',
+              'bad': 'Problems ${_rows.where(_bad).length}',
+              if (!_past) 'log': 'With output',
+            },
+            level: _show,
+            onLevel: (v) => setState(() => _show = v),
+            extra: IconBtn(
+              _live ? LucideIcons.pause : LucideIcons.play,
+              label: _live ? 'Pause' : 'Resume',
+              size: 19,
+              onTap: _live ? _stop : () => _page == null && _past ? _start() : _resume(),
+            ),
+            onShare: rows.isEmpty ? null : () => shareLogs(context, rows.reversed.map(_plain).join('\n')),
           ),
-        ),
-        const Hairline(),
-        Expanded(
-          child: rows.isEmpty
-              ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(32),
+        ],
+      ),
+      child: Column(
+        children: [
+          if (_error != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(gutter, 12, gutter, 0),
+              child: refused(_error!)
+                  ? Locked('Your plan or token cannot read these logs.', detail: messageOf(_error!))
+                  : ErrorNote(_error!, onRetry: _start),
+            ),
+          if ((_notice ?? '').isNotEmpty && !_live)
+            Padding(padding: const EdgeInsets.fromLTRB(gutter, 12, gutter, 0), child: Note(_notice!)),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(gutter, 10, gutter, 10),
+            child: Row(
+              children: [
+                StatusDot(_live && (_error == null || _rows.isNotEmpty) ? 'READY' : 'CANCELED'),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(_status, style: sans(12, color: g.muted)),
+                ),
+                if (_rows.isNotEmpty)
+                  Press(
+                    onTap: () => setState(() {
+                      _rows.clear();
+                      _open.clear();
+                    }),
                     child: Text(
-                      _rows.isEmpty ? _nothing : 'Nothing matches this filter.',
-                      textAlign: TextAlign.center,
-                      style: sans(14, color: g.muted),
+                      'Clear',
+                      style: sans(13, w: FontWeight.w500, color: g.muted),
                     ),
                   ),
-                )
-              : ListView.separated(
-                  padding: EdgeInsets.only(bottom: 24 + MediaQuery.paddingOf(context).bottom),
-                  itemCount: rows.length + (_page?.next == null ? 0 : 1),
-                  separatorBuilder: (_, _) => const Hairline(),
-                  itemBuilder: (c, i) {
-                    if (i == rows.length) {
-                      return Padding(
-                        padding: const EdgeInsets.all(gutter),
-                        child: GButton('Load earlier ones', expand: true, onTap: _loading ? null : _older),
+                const _Leave(),
+              ],
+            ),
+          ),
+          const Hairline(),
+          Expanded(
+            child: rows.isEmpty
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(32),
+                      child: Text(
+                        _rows.isEmpty ? _nothing : 'Nothing matches this filter.',
+                        textAlign: TextAlign.center,
+                        style: sans(14, color: g.muted),
+                      ),
+                    ),
+                  )
+                : ListView.separated(
+                    padding: EdgeInsets.only(bottom: 24 + MediaQuery.paddingOf(context).bottom),
+                    itemCount: rows.length + (_page?.next == null ? 0 : 1),
+                    separatorBuilder: (_, _) => const Hairline(),
+                    itemBuilder: (c, i) {
+                      if (i == rows.length) {
+                        return Padding(
+                          padding: const EdgeInsets.all(gutter),
+                          child: GButton('Load earlier ones', expand: true, onTap: _loading ? null : _older),
+                        );
+                      }
+                      final id = '${rows[i]['rowId']}';
+                      return _RuntimeRow(
+                        key: ValueKey(id),
+                        rows[i],
+                        bad: _bad(rows[i]),
+                        term: term,
+                        open: _open.contains(id),
+                        onTap: () => setState(() {
+                          if (!_open.remove(id)) _open.add(id);
+                        }),
                       );
-                    }
-                    final id = '${rows[i]['rowId']}';
-                    return _RuntimeRow(
-                      key: ValueKey(id),
-                      rows[i],
-                      bad: _bad(rows[i]),
-                      term: term,
-                      open: _open.contains(id),
-                      onTap: () => setState(() {
-                        if (!_open.remove(id)) _open.add(id);
-                      }),
-                    );
-                  },
-                ),
-        ),
-      ],
+                    },
+                  ),
+          ),
+        ],
+      ),
     );
   }
 

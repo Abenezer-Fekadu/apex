@@ -12,7 +12,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'api.dart';
 
 /// Kept equal to the version in pubspec.yaml (a test checks it).
-const appVersion = '2.3.0';
+const appVersion = '2.3.1';
 
 const updateRepo = String.fromEnvironment('UPDATE_REPO', defaultValue: 'Abenezer-Fekadu/apex');
 const _updateApi = String.fromEnvironment('UPDATE_API', defaultValue: 'https://api.github.com');

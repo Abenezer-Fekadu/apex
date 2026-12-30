@@ -74,6 +74,10 @@ Json logRow(LogKind kind, Json e) {
 /// Whether a live line was already loaded with the earlier ones, which know it under another ID.
 String logPrint(Json r) => '${r['timestampInMs']}|${r['requestPath']}|${'${r['message'] ?? ''}'.trim()}';
 
+/// Vercel refuses more than milliseconds, while Android's clock gives microseconds.
+String _stamp(DateTime t) =>
+    DateTime.fromMillisecondsSinceEpoch(t.millisecondsSinceEpoch, isUtc: true).toIso8601String();
+
 typedef LogPage = ({List<Json> rows, String? next, DateTime since, DateTime until, Set<String> without});
 
 /// Reads recorded events, newest first. [after] asks only for what is newer than an earlier answer.
@@ -106,7 +110,7 @@ Future<LogPage> readLogs(
             'ownerId': api.teamId,
             'projectIds': [projectId],
           },
-          'timeRange': {'start': starts[i].toUtc().toIso8601String(), 'end': end.toUtc().toIso8601String()},
+          'timeRange': {'start': _stamp(starts[i]), 'end': _stamp(end)},
           if (deploymentId != null) 'filter': 'deploymentId:"$deploymentId"',
           'select': [
             for (final f in kind.fields)

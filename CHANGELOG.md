@@ -1,5 +1,13 @@
 # What's new in Apex
 
+## 2.3.1 - 2026-12-30
+
+Logs that load, on the whole screen
+
+- Logs load on phones again. Vercel refused the time that Apex sent.
+- Full screen for all logs, with the button beside Share. Back leaves it.
+- The controls slide away while you scroll down and return when you scroll up
+
 ## 2.3.0 - 2026-12-30
 
 Updates in one tap, and a page that tells what is new
