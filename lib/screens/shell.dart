@@ -8,7 +8,6 @@ import '../widgets/glow.dart';
 import '../widgets/motion.dart';
 import '../widgets/page.dart';
 import '../widgets/ui.dart';
-import '../widgets/updates.dart';
 import 'activity.dart';
 import 'deployments.dart';
 import 'home.dart';
@@ -17,6 +16,7 @@ import 'new_project.dart';
 import 'projects.dart';
 import 'search.dart';
 import 'settings.dart';
+import 'update.dart';
 
 class Shell extends StatefulWidget {
   const Shell({super.key});

@@ -10,13 +10,14 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
-import 'session.dart';
 
 /// Kept equal to the version in pubspec.yaml (a test checks it).
-const appVersion = '2.2.1';
+const appVersion = '2.3.0';
 
 const updateRepo = String.fromEnvironment('UPDATE_REPO', defaultValue: 'Abenezer-Fekadu/apex');
 const _updateApi = String.fromEnvironment('UPDATE_API', defaultValue: 'https://api.github.com');
+const _updateSite = String.fromEnvironment('UPDATE_SITE', defaultValue: 'https://github.com');
+const releasesPage = 'https://github.com/$updateRepo/releases';
 
 late Updater updater;
 
@@ -34,28 +35,70 @@ int compareVersions(String a, String b) {
 }
 
 class Release {
-  final String version, sha256;
-  final int assetId, size;
-  const Release(this.version, this.assetId, this.size, this.sha256);
+  final String version, sha256, url, notes;
+  final int size;
+  const Release(this.version, this.url, this.size, this.sha256, [this.notes = '']);
 
-  /// The newest published release that has an APK for [abi], from GitHub's release list.
-  static Release? newest(List<dynamic> releases, String abi) {
-    Release? best;
+  static final _number = RegExp(r'^\d+\.\d+\.\d+$');
+
+  /// Published versions that have an APK for [abi] and are newer than [than], newest first.
+  static List<Release> newer(List<dynamic> releases, String abi, String than) {
+    final found = <Release>[];
     for (final r in releases) {
       if (r['draft'] == true || r['prerelease'] == true) continue;
       final version = '${r['tag_name']}'.replaceFirst(RegExp('^v'), '');
-      if (!RegExp(r'^\d+\.\d+\.\d+$').hasMatch(version)) continue;
-      if (best != null && compareVersions(version, best.version) <= 0) continue;
+      if (!_number.hasMatch(version) || compareVersions(version, than) <= 0) continue;
       for (final a in r['assets'] as List) {
         final digest = '${a['digest']}';
         if ('${a['name']}'.endsWith('-$abi.apk') && digest.startsWith('sha256:')) {
-          best = Release(version, a['id'] as int, a['size'] as int, digest.substring(7));
+          found.add(
+            Release(
+              version,
+              '${a['browser_download_url']}',
+              a['size'] as int,
+              digest.substring(7),
+              '${r['body'] ?? ''}'.trim(),
+            ),
+          );
         }
       }
     }
-    return best;
+    return found..sort((a, b) => compareVersions(b.version, a.version));
   }
 }
+
+/// A line of release notes.
+enum NoteKind { heading, item, text }
+
+typedef NoteLine = (NoteKind, String);
+
+/// Reads the small part of Markdown that release notes use. A plain line right above a list counts as its heading.
+List<NoteLine> readNotes(String notes) {
+  final lines = [for (final l in const LineSplitter().convert(notes)) l.trim()];
+  final item = RegExp(r'^[-*] +');
+  return [
+    for (final (i, l) in lines.indexed)
+      if (l.startsWith('#'))
+        (NoteKind.heading, l.replaceFirst(RegExp('^#+ *'), ''))
+      else if (item.hasMatch(l))
+        (NoteKind.item, l.replaceFirst(item, ''))
+      else if (l.isNotEmpty)
+        (i + 1 < lines.length && item.hasMatch(lines[i + 1]) ? NoteKind.heading : NoteKind.text, l),
+  ];
+}
+
+typedef Change = ({String version, DateTime? date, String notes});
+
+/// Splits CHANGELOG.md, whose versions start with `## 1.2.3 - 2026-01-31`.
+List<Change> readChangelog(String text) => [
+  for (final part in text.split(RegExp(r'^## ', multiLine: true)).skip(1))
+    if (part.split('\n') case [final head, ...final rest])
+      (
+        version: head.split(' ').first.trim(),
+        date: DateTime.tryParse(head.split(' - ').last.trim()),
+        notes: rest.join('\n').trim(),
+      ),
+];
 
 abstract class Installer {
   /// `{abi, dir}` where this platform can update itself, otherwise null.
@@ -76,55 +119,86 @@ class AndroidInstaller implements Installer {
   Future<void> install(String path) => _channel.invokeMethod('install', path);
 }
 
-/// The latest published version when it is newer than this one. Used from the background, where nothing is downloaded.
-Future<String?> newerVersion(SecretStore store) async {
-  final http.Response r;
+/// Published versions. GitHub's API answers 60 requests an hour per address, which a mobile network shares between
+/// many phones, so the newest version is also described by a file in its own release, which has no such limit.
+Future<List<dynamic>> _releases(http.Client client, String api, String site) async {
+  Future<http.Response> get(String url) => client
+      .get(Uri.parse(url), headers: const {'Accept': 'application/json', 'User-Agent': 'apex-app'})
+      .timeout(const Duration(seconds: 20));
+  Object? read(http.Response r) => jsonDecode(utf8.decode(r.bodyBytes));
+  int? status;
   try {
-    final token = await store.read();
-    r = await http
-        .get(
-          Uri.parse('$_updateApi/repos/$updateRepo/releases?per_page=20'),
-          headers: {
-            'Accept': 'application/vnd.github+json',
-            'User-Agent': 'apex-app',
-            if (token != null) 'Authorization': 'Bearer $token',
-          },
-        )
-        .timeout(const Duration(seconds: 20));
-  } on Exception {
-    return null;
+    final r = await get('$api/repos/$updateRepo/releases?per_page=20');
+    if (r.statusCode == 200) return read(r) as List;
+    status = r.statusCode;
+  } on Exception catch (e) {
+    debugPrint('release list failed: ${e.runtimeType}');
   }
-  if (r.statusCode != 200) return null;
-  final found = Release.newest(jsonDecode(utf8.decode(r.bodyBytes)) as List, 'arm64-v8a');
-  return found != null && compareVersions(found.version, appVersion) > 0 ? found.version : null;
+  try {
+    final r = await get('$site/$updateRepo/releases/latest/download/update.json');
+    if (r.statusCode == 200) return [read(r)];
+    status ??= r.statusCode;
+  } on Exception catch (e) {
+    debugPrint('update file failed: ${e.runtimeType}');
+  }
+  throw status == null
+      ? const ApiException(0, 'offline', 'Could not reach GitHub. Check your connection and try again.')
+      : ApiException(status, 'github', 'GitHub is not answering right now. Try again in a few minutes.');
 }
 
-enum UpdateState { idle, needsToken, checking, available, downloading, ready, installing }
+/// The latest published version when it is newer than this one. Used from the background, where nothing is downloaded.
+Future<String?> newerVersion() async {
+  final client = http.Client();
+  try {
+    final found = await _releases(client, _updateApi, _updateSite);
+    return Release.newer(found, 'arm64-v8a', appVersion).firstOrNull?.version;
+  } catch (_) {
+    return null;
+  } finally {
+    client.close();
+  }
+}
 
-/// Finds new versions in the GitHub releases of [updateRepo], downloads them and hands them to Android.
-/// A private repository needs a GitHub token, kept encrypted and sent to GitHub's API only.
+enum UpdateState { idle, checking, available, downloading, ready, installing }
+
+/// Finds new versions in the public GitHub releases of [updateRepo], downloads them and hands them to Android.
 class Updater extends ChangeNotifier with WidgetsBindingObserver {
-  Updater(this._store, this._prefs, this._installer, {http.Client? client, this.api = _updateApi})
-    : _http = client ?? http.Client();
+  /// [known] tells an update from a first install: somebody was already signed in.
+  Updater(this._prefs, this._installer, {http.Client? client, this.api = _updateApi, bool known = false})
+    : _http = client ?? http.Client() {
+    final last = _prefs.getString('version');
+    updated = last == null ? known : compareVersions(last, appVersion) < 0;
+    if (!updated) _prefs.setString('version', appVersion);
+  }
 
   static const _every = Duration(hours: 6);
-  final SecretStore _store;
   final SharedPreferences _prefs;
   final Installer _installer;
   final http.Client _http;
   final String api;
 
   UpdateState state = UpdateState.idle;
-  Release? release;
+
+  /// Everything newer than this version, newest first.
+  List<Release> newer = const [];
+  Release? get release => newer.firstOrNull;
   double progress = 0;
   DateTime? checkedAt;
-  bool dismissed = false;
   bool supported = false;
-  String? _token, _abi, _dir;
+
+  /// This version was not opened before, and its news not seen.
+  late bool updated;
+
+  /// Whether the user asked for the running download; silent ones stay out of the way.
+  bool asked = false;
+
+  /// Why the last thing the user asked for did not work.
+  String? problem;
+  String? _abi, _dir;
   DateTime? _triedAt;
 
   bool get auto => _prefs.getBool('autoUpdate') ?? true;
-  bool get hasToken => _token != null;
+  bool get hidden => release != null && _prefs.getString('hiddenUpdate') == release!.version;
   bool get _busy => const {UpdateState.checking, UpdateState.downloading, UpdateState.installing}.contains(state);
   File get _file => File('$_dir/apex-${release!.version}.apk');
 
@@ -136,7 +210,6 @@ class Updater extends ChangeNotifier with WidgetsBindingObserver {
       _dir = d['dir'];
       supported = true;
       notifyListeners();
-      _token = await _store.read();
       WidgetsBinding.instance.addObserver(this);
       await background();
     } catch (e) {
@@ -163,8 +236,21 @@ class Updater extends ChangeNotifier with WidgetsBindingObserver {
     if (on) background();
   }
 
+  /// Hides the offer until there is a newer version.
   void dismiss() {
-    dismissed = true;
+    _prefs.setString('hiddenUpdate', release!.version);
+    notifyListeners();
+  }
+
+  void fail(String why) {
+    problem = why;
+    notifyListeners();
+  }
+
+  void seen() {
+    if (!updated) return;
+    updated = false;
+    _prefs.setString('version', appVersion);
     notifyListeners();
   }
 
@@ -184,65 +270,44 @@ class Updater extends ChangeNotifier with WidgetsBindingObserver {
     if (auto && state == UpdateState.available && !await _installer.metered()) await download();
   }
 
-  Map<String, String> _headers(String accept, String? token) => {
-    'Accept': accept,
-    'User-Agent': 'apex-app',
-    'X-GitHub-Api-Version': '2022-11-28',
-    if (token != null) 'Authorization': 'Bearer $token',
-  };
-
-  Future<List<dynamic>> _releases(String? token) async {
-    final http.Response r;
-    try {
-      r = await _http
-          .get(
-            Uri.parse('$api/repos/$updateRepo/releases?per_page=20'),
-            headers: _headers('application/vnd.github+json', token),
-          )
-          .timeout(const Duration(seconds: 20));
-    } on Exception {
-      throw const ApiException(0, 'offline', 'Could not reach GitHub. Check your connection and try again.');
-    }
-    if (r.statusCode == 200) return jsonDecode(utf8.decode(r.bodyBytes)) as List;
-    throw switch (r.statusCode) {
-      401 => const ApiException(401, 'github_token', 'GitHub rejected this token. It may be mistyped or expired.'),
-      404 => const ApiException(404, 'github_access', 'GitHub does not show $updateRepo to this token.'),
-      403 || 429 => ApiException(r.statusCode, 'github_limit', 'GitHub refused the request. Try again later.'),
-      _ => ApiException(r.statusCode, 'github', 'GitHub answered with error ${r.statusCode}. Try again later.'),
-    };
-  }
-
   Future<void> check() async {
     if (!supported || _busy) return;
     final before = state;
     _triedAt = DateTime.now();
+    problem = null;
     _set(UpdateState.checking);
     try {
-      await _found(await _releases(_token));
-    } on ApiException catch (e) {
-      final access = e.status == 401 || e.status == 404;
-      _set(access ? UpdateState.needsToken : before);
-      if (!access || hasToken) rethrow;
+      newer = Release.newer(await _releases(_http, api, _updateSite), _abi!, appVersion);
+      checkedAt = DateTime.now();
+      await _tidy();
+      _set(
+        release == null
+            ? UpdateState.idle
+            : await _verified(_file)
+            ? UpdateState.ready
+            : UpdateState.available,
+      );
     } catch (_) {
+      _triedAt = null; // Look again the next time the app is opened.
       _set(before);
       rethrow;
     }
   }
 
-  Future<void> _found(List<dynamic> releases) async {
-    checkedAt = DateTime.now();
-    final r = Release.newest(releases, _abi!);
-    final newer = r != null && compareVersions(r.version, appVersion) > 0;
-    if (r?.version != release?.version) dismissed = false;
-    release = newer ? r : null;
-    await _tidy();
-    _set(
-      !newer
-          ? UpdateState.idle
-          : await _verified(_file)
-          ? UpdateState.ready
-          : UpdateState.available,
-    );
+  /// One tap for the user: whatever is left to do, up to Android's own question.
+  Future<void> update() async {
+    asked = true;
+    problem = null;
+    notifyListeners();
+    try {
+      if (state == UpdateState.available) await download();
+      if (state == UpdateState.ready) await install();
+    } catch (e) {
+      problem = e is ApiException ? e.message : 'The update did not work. Try again.';
+    } finally {
+      if (state != UpdateState.downloading) asked = false;
+      notifyListeners();
+    }
   }
 
   /// Drops downloads other than the one on offer.
@@ -257,34 +322,16 @@ class Updater extends ChangeNotifier with WidgetsBindingObserver {
   Future<bool> _verified(File f) async =>
       await f.exists() && '${await sha256.bind(f.openRead()).first}' == release!.sha256;
 
-  /// Saves the token only once GitHub has shown it the releases.
-  Future<void> connect(String raw) async {
-    final token = raw.trim();
-    if (token.isEmpty || token.contains(RegExp(r'\s'))) {
-      throw const ApiException(400, 'github_token', 'That does not look like a GitHub token.');
-    }
-    final found = await _releases(token);
-    await _store.write(token);
-    _token = token;
-    await _found(found);
-    // A failed download is offered again as a button, so connecting still counts as done.
-    unawaited(_autoDownload().catchError((Object e) => debugPrint('update download failed: ${e.runtimeType}')));
-  }
-
-  Future<void> disconnect() async {
-    await _store.clear();
-    _token = null;
-    _triedAt = null;
-    _set(UpdateState.idle);
-  }
-
   Future<void> download() async {
     if (release == null || _busy) return;
     final r = release!, part = File('${_file.path}.part');
     progress = 0;
     _set(UpdateState.downloading);
     try {
-      final res = await _open(r);
+      final res = await _http.send(http.Request('GET', Uri.parse(r.url))).timeout(const Duration(seconds: 30));
+      if (res.statusCode != 200) {
+        throw ApiException(res.statusCode, 'github', 'GitHub could not deliver the update. Try again later.');
+      }
       await part.parent.create(recursive: true);
       final out = part.openWrite();
       var got = 0;
@@ -312,27 +359,6 @@ class Updater extends ChangeNotifier with WidgetsBindingObserver {
       if (e is ApiException) rethrow;
       throw const ApiException(0, 'offline', 'The download was interrupted. Try again.');
     }
-  }
-
-  /// GitHub redirects to a signed storage URL, which must not be sent the token.
-  Future<http.StreamedResponse> _open(Release r) async {
-    Future<http.StreamedResponse> get(Uri u, Map<String, String> headers) => _http
-        .send(
-          http.Request('GET', u)
-            ..followRedirects = false
-            ..headers.addAll(headers),
-        )
-        .timeout(const Duration(seconds: 30));
-    var url = Uri.parse('$api/repos/$updateRepo/releases/assets/${r.assetId}');
-    var res = await get(url, _headers('application/octet-stream', _token));
-    for (var hops = 0; res.isRedirect && hops < 5; hops++) {
-      url = url.resolve(res.headers['location']!);
-      res = await get(url, const {});
-    }
-    if (res.statusCode != 200) {
-      throw ApiException(res.statusCode, 'github', 'GitHub could not deliver the update. Try again later.');
-    }
-    return res;
   }
 
   Future<void> install() async {

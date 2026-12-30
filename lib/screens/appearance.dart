@@ -339,9 +339,25 @@ class _NotificationsScreenState extends State<NotificationsScreen> with WidgetsB
         watcher.pace == 'saver'
             ? 'Android decides when to check, at best every 15 minutes and sometimes only when you open Apex.'
             : 'Apex keeps running and shows a quiet notification while it does. During a build it checks every 20 seconds. '
-                  'You can hide that notification in Android settings; alerts still arrive.',
+                  'Swipe it away and it stays away until the phone restarts or Apex updates.',
         style: sans(12, color: g.g700),
       ),
+      if (watcher.pace != 'saver') ...[
+        const SizedBox(height: 12),
+        GList(
+          children: [
+            NavRow(
+              LucideIcons.eyeOff,
+              'Never show that notification',
+              subtitle: 'Turn off "Watching" on the next page. Alerts still arrive.',
+              onTap: () async {
+                final ok = await watcher.openWatching();
+                if (!ok && mounted) toast(context, 'This phone has no switch for it', error: true);
+              },
+            ),
+          ],
+        ),
+      ],
     ];
   }
 

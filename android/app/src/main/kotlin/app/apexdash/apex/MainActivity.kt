@@ -42,11 +42,13 @@ class MainActivity : FlutterActivity() {
     private fun finish(error: String?) {
         val result = pending ?: return
         pending = null
+        Updated.expect(this, false)
         if (error == null) result.success(null) else result.error("install", error, null)
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        Updated.clear(this)
         ContextCompat.registerReceiver(this, receiver, IntentFilter(statusAction), ContextCompat.RECEIVER_NOT_EXPORTED)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "apex/watch")
             .setMethodCallHandler { call, result -> WatchControl.handle(this, call, result) }
@@ -61,6 +63,7 @@ class MainActivity : FlutterActivity() {
                 "install" -> {
                     finish(null)
                     pending = result
+                    Updated.expect(this, true)
                     install(File(call.arguments as String))
                 }
                 else -> result.notImplemented()

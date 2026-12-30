@@ -11,6 +11,7 @@ import 'screens/deployment.dart';
 import 'screens/login.dart';
 import 'screens/project.dart';
 import 'screens/shell.dart';
+import 'screens/update.dart';
 import 'widgets/page.dart';
 import 'widgets/ui.dart' show openUrl;
 
@@ -22,8 +23,10 @@ Future<void> main() async {
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   session = Session(KeychainStore(), await SharedPreferences.getInstance());
   await session.restore();
-  updater = Updater(KeychainStore('apex.updates'), session.prefs, AndroidInstaller());
+  updater = Updater(session.prefs, AndroidInstaller(), known: session.signedIn);
   updater.start();
+  // Older versions kept a GitHub token for updates. They are public now, so it goes.
+  KeychainStore('apex.updates').clear().catchError((Object _) {});
   watcher = Watcher(session)
     ..onOpen = _open
     ..onVisit = _visit;
@@ -55,6 +58,8 @@ Future<void> _open(String target) async {
     page = DeploymentScreen(id: id);
   } else if (parts.firstOrNull == 'project' && id != null) {
     page = ProjectScreen(id: id, name: '');
+  } else if (parts.firstOrNull == 'update') {
+    page = const UpdateScreen();
   } else {
     nav.popUntil((r) => r.isFirst);
     return;

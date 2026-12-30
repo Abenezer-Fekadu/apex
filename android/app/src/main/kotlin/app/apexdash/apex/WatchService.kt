@@ -42,8 +42,12 @@ class WatchService : Service() {
         private const val CHANNEL = "watch"
         private const val ID = 7301
         private const val WAKE = 7302
-        var running = false
-            private set
+        const val WAKE_UP = "app.apexdash.apex.WAKE_UP"
+        const val HIDDEN = "app.apexdash.apex.HIDDEN"
+
+        /** The service while it runs. */
+        private var live: WatchService? = null
+        val running get() = live != null
 
         /** Set when the app asked for the end, so that closing down does not schedule a new start. */
         private var quit = false
@@ -56,7 +60,10 @@ class WatchService : Service() {
 
         fun start(c: Context): Boolean = try {
             quit = false
-            if (wanted(c)) ContextCompat.startForegroundService(c, Intent(c, WatchService::class.java))
+            // Android shows the notification again with every start, so a running service is only asked to check.
+            val s = live
+            if (s != null && wanted(c)) s.awake()
+            else if (wanted(c)) ContextCompat.startForegroundService(c, Intent(c, WatchService::class.java))
             true
         } catch (e: Exception) {
             // Android does not always allow a start from the background. The next alarm tries again.
@@ -65,10 +72,10 @@ class WatchService : Service() {
         }
 
         private fun wake(c: Context): PendingIntent {
-            val i = Intent(c, WatchService::class.java)
-            val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            return if (Build.VERSION.SDK_INT >= 26) PendingIntent.getForegroundService(c, WAKE, i, flags)
-            else PendingIntent.getService(c, WAKE, i, flags)
+            val i = Intent(c, WatchReceiver::class.java).setAction(WAKE_UP)
+            return PendingIntent.getBroadcast(
+                c, WAKE, i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
         }
 
         @SuppressLint("ScheduleExactAlarm")
@@ -78,6 +85,11 @@ class WatchService : Service() {
             val exact = Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()
             if (exact) am.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, wake(c))
             else am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, wake(c))
+        }
+
+        /** The user swiped the notification away, so it stays away while this service runs. */
+        fun hidden() {
+            live?.hidden = true
         }
 
         fun stop(c: Context) {
@@ -95,6 +107,7 @@ class WatchService : Service() {
     private var ready = false
     private var busySince = 0L
     private var offline = false
+    private var hidden = false
     private var network: ConnectivityManager.NetworkCallback? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -114,12 +127,17 @@ class WatchService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        running = true
+        live = this
+        hidden = false
+        awake()
+        return START_STICKY
+    }
+
+    private fun awake() {
         // Set before the check, so there is always a next one even if this one is cut short.
         wakeIn(this, 5 * 60_000L)
         hold(90_000L)
         if (engine == null) boot() else check()
-        return START_STICKY
     }
 
     private fun boot() {
@@ -164,9 +182,11 @@ class WatchService : Service() {
                     return
                 }
                 offline = m["offline"] == true
-                val at = (m["since"] as? Number)?.toLong() ?: 0L
-                val text = note("${m["title"]}", m["text"] as? String, at)
-                (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(ID, text)
+                if (!hidden) {
+                    val at = (m["since"] as? Number)?.toLong() ?: 0L
+                    val text = note("${m["title"]}", m["text"] as? String, at)
+                    (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(ID, text)
+                }
                 next((m["next"] as? Number)?.toLong() ?: (5 * 60_000L))
             }
 
@@ -212,7 +232,12 @@ class WatchService : Service() {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+        val gone = PendingIntent.getBroadcast(
+            this, 1, Intent(this, WatchReceiver::class.java).setAction(HIDDEN),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
         return NotificationCompat.Builder(this, CHANNEL)
+            .setDeleteIntent(gone)
             .setSmallIcon(R.drawable.ic_stat_apex)
             .setContentTitle(title)
             .setContentText(text)
@@ -237,7 +262,7 @@ class WatchService : Service() {
     }
 
     override fun onDestroy() {
-        running = false
+        live = null
         main.removeCallbacks(round)
         network?.let { (getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager).unregisterNetworkCallback(it) }
         release()
@@ -251,9 +276,54 @@ class WatchService : Service() {
 /** Starts the checks again after the phone restarts or Apex updates. */
 class WatchReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action in setOf(Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED)) {
-            if (WatchService.wanted(context) && !WatchService.start(context)) WatchService.wakeIn(context, 60_000L)
+        if (intent.action == WatchService.HIDDEN) return WatchService.hidden()
+        if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) Updated.tell(context)
+        if (intent.action in setOf(Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED, WatchService.WAKE_UP)) {
+            if (WatchService.wanted(context) && !WatchService.start(context)) WatchService.wakeIn(context, 5 * 60_000L)
         }
+    }
+}
+
+/** Android closes Apex to replace it. After an update started in the app, this offers the way back in. */
+object Updated {
+    private const val CHANNEL = "updated"
+    private const val ID = 7303
+    private fun prefs(c: Context) = c.getSharedPreferences("updates", Context.MODE_PRIVATE)
+
+    fun expect(c: Context, on: Boolean) {
+        prefs(c).edit().putBoolean("installing", on).commit()
+    }
+
+    /** Apex is open again, so the way back is not needed. */
+    fun clear(c: Context) =
+        (c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(ID)
+
+    fun tell(c: Context) {
+        if (!prefs(c).getBoolean("installing", false)) return
+        expect(c, false)
+        val nm = c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= 26) {
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL, "Apex was updated", NotificationManager.IMPORTANCE_DEFAULT),
+            )
+        }
+        val open = PendingIntent.getActivity(
+            c, 2,
+            Intent(c, MainActivity::class.java).setAction(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val version = c.packageManager.getPackageInfo(c.packageName, 0).versionName
+        nm.notify(
+            ID,
+            NotificationCompat.Builder(c, CHANNEL)
+                .setSmallIcon(R.drawable.ic_stat_apex)
+                .setContentTitle("Apex $version is installed")
+                .setContentText("Tap to open it and see what's new.")
+                .setContentIntent(open)
+                .setAutoCancel(true)
+                .build(),
+        )
     }
 }
 
@@ -297,6 +367,14 @@ object WatchControl {
             "battery" -> result.success(
                 open(a, Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${a.packageName}"))) ||
                     open(a, Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)),
+            )
+            "watching" -> result.success(
+                Build.VERSION.SDK_INT >= 26 && open(
+                    a,
+                    Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, a.packageName)
+                        .putExtra(Settings.EXTRA_CHANNEL_ID, "watch"),
+                ),
             )
             "autostart" -> {
                 val direct = autostart.any { (p, c) -> open(a, Intent().setComponent(ComponentName(p, c))) }

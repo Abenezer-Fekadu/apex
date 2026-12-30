@@ -222,6 +222,9 @@ class Watcher with WidgetsBindingObserver {
   }
 
   Future<bool> allowBattery() async => await _native.invokeMethod<bool>('battery') ?? false;
+
+  /// Android's own switch for the quiet notification of the service.
+  Future<bool> openWatching() async => await _native.invokeMethod<bool>('watching') ?? false;
   Future<bool> openAutostart() async => await _native.invokeMethod<bool>('autostart') ?? false;
 
   Future<void> _prepare({void Function(NotificationResponse)? tapped}) => _notes.initialize(
@@ -387,9 +390,12 @@ class Watcher with WidgetsBindingObserver {
           );
         }
       }
-      final v = await newerVersion(KeychainStore('apex.updates'));
+      final v = await newerVersion();
       if (v != null) {
-        await _once('version:$v', Alert('account', 'Apex $v is available', 'Open the app to update.', 'settings'));
+        await _once(
+          'version:$v',
+          Alert('account', 'Apex $v is available', 'See what is new and install it.', 'update'),
+        );
       }
     }
     if (wants('attack')) {

@@ -7,7 +7,6 @@ import '../core/updater.dart';
 import '../widgets/page.dart';
 import '../widgets/panel.dart';
 import '../widgets/ui.dart';
-import '../widgets/updates.dart';
 import 'access.dart';
 import 'appearance.dart';
 import 'billing.dart';
@@ -16,6 +15,7 @@ import 'domains.dart';
 import 'login.dart';
 import 'shared_env.dart';
 import 'shell.dart';
+import 'update.dart';
 
 class SettingsTab extends StatelessWidget {
   const SettingsTab({super.key});
@@ -154,6 +154,7 @@ class SettingsTab extends StatelessWidget {
               tint: const Color(0xFFFF9F1C),
               onTap: () => push<void>(context, const NotificationsScreen()),
             ),
+            const UpdateRow(),
           ],
         ),
         const Section('Scope'),
@@ -203,7 +204,6 @@ class SettingsTab extends StatelessWidget {
             ),
           ],
         ),
-        const UpdateSettings(),
         const SizedBox(height: 32),
         Press(
           onTap: () => showLicensePage(context: context, applicationName: 'Apex', applicationVersion: appVersion),
