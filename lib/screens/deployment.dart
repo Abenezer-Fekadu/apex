@@ -15,6 +15,54 @@ import 'files.dart';
 import 'logs.dart';
 import 'project.dart';
 
+/// The newest shareable-link secret anywhere in Vercel's answer.
+String? shareSecret(Object? r) {
+  (num, String)? best;
+  void walk(Object? v) {
+    if (v is! Map) return;
+    v.forEach((k, x) {
+      if (x is Map && x['scope'] == 'shareable-link') {
+        final at = (x['createdAt'] as num?) ?? 0;
+        if (best == null || at > best!.$1) best = (at, '$k');
+      } else {
+        walk(x);
+      }
+    });
+  }
+
+  walk(r);
+  return best?.$2;
+}
+
+/// Makes a link that opens a protected preview without a Vercel login.
+Future<void> shareProtected(BuildContext context, Deployment d) async {
+  const times = {86400: '1 day', 604800: '1 week', 2592000: '30 days', 0: 'Always'};
+  var ttl = 604800;
+  final api = session.api!;
+  final secret = await sheet<Object>(
+    context,
+    'Share past the login',
+    (_) => StatefulBuilder(
+      builder: (c, set) => ActionForm(
+        button: 'Create link',
+        run: () async {
+          final r = await api.patch('/aliases/${d.id}/protection-bypass', body: {if (ttl > 0) 'ttl': ttl});
+          final s = shareSecret(r);
+          if (s == null) {
+            throw const ApiException(500, 'no_link', 'Vercel did not return the link. Look for it on vercel.com.');
+          }
+          return s;
+        },
+        children: [Segments<int>(options: times, value: ttl, onTap: (v) => set(() => ttl = v))],
+      ),
+    ),
+    description: 'Anyone with this link can open the deployment, even when it is protected. How long should it work?',
+  );
+  if (secret is! String) return;
+  final link = Uri.https(d.url, '/', {'_vercel_share': secret});
+  await SharePlus.instance.share(ShareParams(uri: link));
+}
+
 /// Refresh everything a deployment change can affect.
 void deploymentsChanged() {
   for (final k in const ['deployments:', 'deployment:', 'projects:', 'project:', 'activity']) {
@@ -313,6 +361,7 @@ class _DeploymentScreenState extends State<DeploymentScreen> {
           'Share',
           () => SharePlus.instance.share(ShareParams(uri: Uri.parse('https://${d.url}'))),
         ),
+        MenuAction(LucideIcons.link2, 'Share past the login', () => shareProtected(context, d)),
       ],
       if (d.projectId != null)
         MenuAction(

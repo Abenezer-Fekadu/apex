@@ -27,10 +27,13 @@ void main() {
       dep('c', 'BUILDING', 10),
       dep('old', 'READY', 1),
     ];
-    final alerts = finished(before, now);
+    final at = DateTime.fromMillisecondsSinceEpoch(1000);
+    final alerts = finished(before, now, at: at);
     expect([for (final a in alerts) '${a.kind} ${a.payload}'], ['failed deployment/d', 'production deployment/a']);
-    expect(finished({for (final d in now) d.id: d.state}, now), isEmpty);
-    expect(finished({}, now), isEmpty, reason: 'the first check only learns what exists');
+    expect(finished({for (final d in now) d.id: d.state}, now, at: at), isEmpty);
+    expect(finished({}, now, at: at), isEmpty, reason: 'the first check only learns what exists');
+    final later = at.add(const Duration(days: 1));
+    expect(finished(before, now, at: later), isEmpty, reason: 'old news is not an alert');
   });
 
   test('widgets show the newest deployment of each project', () {

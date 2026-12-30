@@ -85,8 +85,10 @@ class _HomeTabState extends State<HomeTab> {
           poll: (_) => const Duration(minutes: 2),
         );
       },
-      builder: (context, ps) =>
-          ListenableBuilder(listenable: session, builder: (context, _) => _content(context, q, ps)),
+      builder: (context, ps) => ListenableBuilder(
+        listenable: Listenable.merge([session, watcher.held]),
+        builder: (context, _) => _content(context, q, ps),
+      ),
     ),
   );
 
@@ -193,6 +195,18 @@ class _HomeTabState extends State<HomeTab> {
               left < 0 ? 'Your token has expired' : 'Your token expires in ${left.ceil()} days',
               'Create a new one on vercel.com',
               () => widget.openTab(4),
+            ),
+          );
+        }
+        if (watcher.held.value) {
+          rows.add(
+            _alert(
+              context,
+              LucideIcons.bellRing,
+              g.amber,
+              'Alerts may arrive late',
+              'Let Apex run without battery limits',
+              () => push<void>(context, const NotificationsScreen()),
             ),
           );
         }

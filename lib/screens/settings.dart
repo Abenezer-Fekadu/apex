@@ -1,7 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../core/format.dart';
-import '../core/query.dart';
 import '../core/session.dart';
 import '../core/theme.dart';
 import '../core/updater.dart';
@@ -9,8 +8,10 @@ import '../widgets/page.dart';
 import '../widgets/panel.dart';
 import '../widgets/ui.dart';
 import '../widgets/updates.dart';
+import 'access.dart';
 import 'appearance.dart';
 import 'billing.dart';
+import 'config_store.dart';
 import 'domains.dart';
 import 'login.dart';
 import 'shared_env.dart';
@@ -94,6 +95,13 @@ class SettingsTab extends StatelessWidget {
                 onTap: () => push<void>(context, const SharedEnvScreen()),
               ),
             NavRow(
+              LucideIcons.braces,
+              'Global Config',
+              tint: const Color(0xFF14B8E6),
+              subtitle: 'Once Edge Config: live values for your sites',
+              onTap: () => push<void>(context, const ConfigStoresScreen()),
+            ),
+            NavRow(
               LucideIcons.blocks,
               'Integrations',
               tint: const Color(0xFF9B6BFF),
@@ -108,11 +116,26 @@ class SettingsTab extends StatelessWidget {
               ),
             if (s.id != null)
               NavRow(
+                LucideIcons.cable,
+                'Drains',
+                tint: const Color(0xFF9B6BFF),
+                subtitle: 'Send logs somewhere else',
+                onTap: () => push<void>(context, const DrainsScreen()),
+              ),
+            if (s.id != null)
+              NavRow(
                 LucideIcons.users,
                 'Members',
                 tint: const Color(0xFF14B8E6),
                 onTap: () => push<void>(context, MembersScreen(s)),
               ),
+            NavRow(
+              LucideIcons.keySquare,
+              'API tokens',
+              tint: const Color(0xFFE5484D),
+              subtitle: 'See and revoke them',
+              onTap: () => push<void>(context, const TokensScreen()),
+            ),
           ],
         ),
         const Section('App'),
@@ -192,42 +215,4 @@ class SettingsTab extends StatelessWidget {
       ],
     );
   }
-}
-
-class MembersScreen extends StatelessWidget {
-  const MembersScreen(this.scope, {super.key});
-  final Scope scope;
-  @override
-  Widget build(BuildContext context) => Screen(
-    title: 'Members',
-    subtitle: scope.name,
-    body: Watch<PagedQuery>(
-      create: () {
-        final api = session.api!;
-        return PagedQuery(session.cache, 'members', (until) async {
-          final r = await api.get('/v3/teams/${scope.id}/members', query: {'limit': 50, 'until': until}, scoped: false);
-          return {'items': r['members'], 'next': r['pagination']?['hasNext'] == true ? r['pagination']['next'] : null};
-        }, idOf: (m) => '${m['uid']}');
-      },
-      builder: (context, q) => Body(
-        onRefresh: q.refresh,
-        onEnd: q.loadMore,
-        children: [
-          ...queryState(q, skeleton: const SkeletonList(count: 4, height: 56)),
-          if (q.items.isNotEmpty)
-            GList(
-              children: [
-                for (final m in q.items)
-                  Row2(
-                    '${m['name'] ?? m['username']}',
-                    subtitle: '${m['email'] ?? m['username']}',
-                    leading: Avatar(hash: m['avatar'] as String?, seed: '${m['username']}', size: 28),
-                    trailing: Badge2(stateLabel('${m['role'] ?? 'member'}')),
-                  ),
-              ],
-            ),
-        ],
-      ),
-    ),
-  );
 }

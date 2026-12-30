@@ -200,6 +200,7 @@ class FirewallScreen extends StatelessWidget {
                         ),
                     ],
                   ),
+                _Bypass(project),
                 const Section('Recent events'),
                 _Events(project),
               ],
@@ -547,5 +548,99 @@ class _Events extends StatelessWidget {
         ],
       );
     },
+  );
+}
+
+/// Addresses that Vercel's own attack protection never stops.
+class _Bypass extends StatelessWidget {
+  const _Bypass(this.project);
+  final Project project;
+  static const _path = '/v1/security/firewall/bypass';
+  String get _key => 'bypass:${project.id}';
+
+  Future<void> _add(BuildContext context) async {
+    final ip = TextEditingController(), note = TextEditingController();
+    final r = await sheet<Object>(
+      context,
+      'Always let through',
+      (_) => ListenableBuilder(
+        listenable: ip,
+        builder: (_, _) => ActionForm(
+          button: 'Let through',
+          enabled: RegExp(r'^[0-9a-fA-F:.]+(/\d{1,3})?$').hasMatch(ip.text.trim()),
+          run: () => session.api!.post(
+            _path,
+            query: {'projectId': project.id},
+            body: {
+              'projectScope': true,
+              'sourceIp': ip.text.trim(),
+              if (note.text.trim().isNotEmpty) 'note': note.text.trim(),
+            },
+          ),
+          children: [
+            GInput(controller: ip, label: 'IP address or range', hint: '203.0.113.7', monospace: true),
+            GInput(controller: note, label: 'Note', hint: 'Office', capitals: true),
+          ],
+        ),
+      ),
+      description:
+          'For servers you trust, such as a proxy or a monitoring service. Your own rules still apply to them.',
+    );
+    if (r != null) session.cache.invalidate(_key);
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Section(
+        'Always let through',
+        trailing: IconBtn(LucideIcons.plus, label: 'Let an address through', onTap: () => _add(context)),
+      ),
+      Panel<List<dynamic>>(
+        cacheKey: _key,
+        height: 60,
+        needs: 'Letting addresses through needs a Pro or Enterprise plan.',
+        load: (api) async =>
+            (await api.get(_path, query: {'projectId': project.id, 'limit': 100}))['result'] as List? ?? const [],
+        builder: (context, d, _) => d.isEmpty
+            ? Text('No addresses.', style: sans(14, color: context.g.muted))
+            : GList(
+                children: [
+                  for (final b in listOf(d))
+                    Row2(
+                      '${b['Ip']}',
+                      subtitle: [
+                        if ('${b['Note'] ?? ''}'.isNotEmpty) b['Note'],
+                        b['Domain'] == '*' ? 'Every domain' : b['Domain'],
+                      ].join('  ·  '),
+                      trailing: IconBtn(
+                        LucideIcons.trash2,
+                        label: 'Remove ${b['Ip']}',
+                        size: 17,
+                        color: context.g.muted,
+                        onTap: () async {
+                          final whole = b['IsProjectRule'] == true || b['Domain'] == '*';
+                          final ok = await confirm(
+                            context,
+                            title: 'Remove ${b['Ip']}?',
+                            text: 'Vercel may stop its requests again.',
+                            button: 'Remove',
+                            danger: true,
+                            done: 'Address removed',
+                            run: () => session.api!.delete(
+                              _path,
+                              query: {'projectId': project.id},
+                              body: {if (whole) 'projectScope': true else 'domain': b['Domain'], 'sourceIp': b['Ip']},
+                            ),
+                          );
+                          if (ok) session.cache.invalidate(_key);
+                        },
+                      ),
+                    ),
+                ],
+              ),
+      ),
+    ],
   );
 }

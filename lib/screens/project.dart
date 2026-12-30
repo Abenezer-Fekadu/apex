@@ -22,6 +22,7 @@ import 'logs.dart';
 import 'observability.dart';
 import 'project_domains.dart';
 import 'project_settings.dart';
+import 'rollout.dart';
 
 /// The project as Vercel has it now, kept fresh while on screen.
 class ProjectView extends StatelessWidget {
@@ -313,6 +314,20 @@ class _Overview extends StatelessWidget {
                 'Cron jobs',
                 crons.isEmpty ? 'None' : '${crons.length} scheduled',
                 () => _open(context, p, 'Cron jobs', CronsBody.new),
+                const Color(0xFF9B6BFF),
+              ),
+              HubTile(
+                LucideIcons.trafficCone,
+                'Rolling releases',
+                'A few visitors first',
+                () => push<void>(context, RolloutScreen(p)),
+                const Color(0xFF9B6BFF),
+              ),
+              HubTile(
+                LucideIcons.cornerUpRight,
+                'Redirects',
+                'Without a deployment',
+                () => push<void>(context, RedirectsScreen(p)),
                 const Color(0xFF9B6BFF),
               ),
             ]),

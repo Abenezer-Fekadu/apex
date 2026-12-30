@@ -12,6 +12,7 @@ import 'screens/login.dart';
 import 'screens/project.dart';
 import 'screens/shell.dart';
 import 'widgets/page.dart';
+import 'widgets/ui.dart' show openUrl;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -23,7 +24,9 @@ Future<void> main() async {
   await session.restore();
   updater = Updater(KeychainStore('apex.updates'), session.prefs, AndroidInstaller());
   updater.start();
-  watcher = Watcher(session)..onOpen = _open;
+  watcher = Watcher(session)
+    ..onOpen = _open
+    ..onVisit = _visit;
   runApp(const ApexApp());
   // After the first frame, so a tapped notification has a screen to open on.
   WidgetsBinding.instance.addPostFrameCallback((_) => watcher.start());
@@ -31,22 +34,37 @@ Future<void> main() async {
 
 final _nav = GlobalKey<NavigatorState>();
 
-/// Opens what a notification or widget points at.
-void _open(String target) {
+/// Opens what a notification or widget points at, in the scope it came from.
+Future<void> _open(String target) async {
+  if (!session.signedIn) return;
+  final u = Uri.tryParse(target);
+  if (u == null) return;
+  final q = u.queryParameters;
+  final a = session.accounts.where((x) => x.key == q['a']).firstOrNull;
+  final s = a?.scopes.where((x) => (x.id ?? '') == q['s']).firstOrNull;
+  if (a != null && s != null && (a != session.account || s.id != session.scope?.id)) {
+    await session.select(a, s);
+    await WidgetsBinding.instance.endOfFrame; // Let the screens of the old scope go first.
+  }
   final nav = _nav.currentState;
-  if (nav == null || !session.signedIn) return;
-  final [kind, ...rest] = target.split('/');
-  final id = rest.where((r) => r.isNotEmpty).firstOrNull;
+  if (nav == null) return;
+  final parts = u.pathSegments.where((r) => r.isNotEmpty).toList();
+  final id = parts.length > 1 ? parts[1] : null;
   final Widget page;
-  if (kind == 'deployment' && id != null) {
+  if (parts.firstOrNull == 'deployment' && id != null) {
     page = DeploymentScreen(id: id);
-  } else if (kind == 'project' && id != null) {
+  } else if (parts.firstOrNull == 'project' && id != null) {
     page = ProjectScreen(id: id, name: '');
   } else {
     nav.popUntil((r) => r.isFirst);
     return;
   }
   nav.push(MaterialPageRoute<void>(builder: (_) => page));
+}
+
+void _visit(String url) {
+  final c = _nav.currentContext;
+  if (c != null) openUrl(c, url);
 }
 
 class ApexApp extends StatelessWidget {

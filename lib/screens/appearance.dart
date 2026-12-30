@@ -1,5 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../core/query.dart';
+import '../core/format.dart';
+import '../core/watcher.dart';
 import '../core/theme.dart';
 import '../widgets/glow.dart';
 import '../widgets/page.dart';
@@ -220,7 +223,128 @@ class NotificationsScreen extends StatefulWidget {
   State<NotificationsScreen> createState() => _NotificationsScreenState();
 }
 
-class _NotificationsScreenState extends State<NotificationsScreen> {
+class _NotificationsScreenState extends State<NotificationsScreen> with WidgetsBindingObserver {
+  /// What this phone allows: running, battery, maker, strict.
+  Map<String, dynamic> _phone = const {};
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _ask();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  // Coming back from Android's settings.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _ask();
+  }
+
+  Future<void> _ask() async {
+    final s = await watcher.phone();
+    if (mounted) setState(() => _phone = s);
+  }
+
+  Future<void> _turn(bool v) async {
+    final on = await watcher.setEnabled(v);
+    if (!mounted) return;
+    if (v && !on) toast(context, 'Allow notifications for Apex in Android settings', error: true);
+    await _ask();
+    // Without this Android holds back the checks once the screen is off.
+    if (on && _phone['battery'] == false) await watcher.allowBattery();
+  }
+
+  Future<void> _mute() => sheet<void>(
+    context,
+    'Projects',
+    (_) => StatefulBuilder(
+      builder: (context, set) => Panel<List<dynamic>>(
+        cacheKey: 'projects:alerts',
+        load: (api) async => (await api.get('/v10/projects', query: {'limit': 100}))['projects'] as List,
+        builder: (context, d, _) => GList(
+          children: [
+            for (final p in listOf(d))
+              Row2(
+                '${p['name']}',
+                leading: Tile('${p['name']}', size: 28),
+                trailing: GSwitch(!watcher.muted.contains(p['id']), (v) {
+                  watcher.mute('${p['id']}', !v);
+                  set(() {});
+                }, label: 'Alerts for ${p['name']}'),
+              ),
+          ],
+        ),
+      ),
+    ),
+    description: 'Turn a project off to stop hearing about it.',
+  ).then((_) => mounted ? setState(() {}) : null);
+
+  List<Widget> _onTime(Geist g) {
+    final battery = _phone['battery'] == true, maker = '${_phone['maker'] ?? 'your phone'}';
+    Widget state(bool ok, String todo) => ok
+        ? Icon(LucideIcons.circleCheck, size: 19, color: g.green)
+        : Text(
+            todo,
+            style: sans(13, w: FontWeight.w500, color: g.blue),
+          );
+    return [
+      const Section('Arrive on time'),
+      GList(
+        children: [
+          Row2(
+            'Run without battery limits',
+            subtitle: battery ? 'Allowed' : 'Needed for alerts while the screen is off',
+            leading: Icon(LucideIcons.batteryCharging, size: 19, color: battery ? g.muted : g.amber),
+            trailing: state(battery, 'Allow'),
+            onTap: battery ? null : () => watcher.allowBattery(),
+          ),
+          if (_phone['strict'] == true)
+            Row2(
+              'Allow autostart',
+              subtitle: '$maker phones can stop closed apps. Find Apex in the list and turn it on.',
+              leading: Icon(LucideIcons.power, size: 19, color: g.muted),
+              trailing: state(false, 'Open'),
+              onTap: () async {
+                final direct = await watcher.openAutostart();
+                if (!direct && mounted) toast(context, 'Look for Autostart or Battery on this page');
+              },
+            ),
+          Row2(
+            'Send a test alert',
+            subtitle: 'Shows what an alert looks like',
+            leading: Icon(LucideIcons.bellRing, size: 19, color: g.muted),
+            onTap: watcher.test,
+          ),
+        ],
+      ),
+      const SizedBox(height: 16),
+      Text('Check every', style: sans(13, color: g.muted)),
+      const SizedBox(height: 8),
+      Segments<String>(
+        options: {for (final e in paces.entries) e.key: e.value.$1},
+        value: watcher.pace,
+        onTap: (v) async {
+          await watcher.setPace(v);
+          await _ask();
+        },
+      ),
+      const SizedBox(height: 10),
+      Text(
+        watcher.pace == 'saver'
+            ? 'Android decides when to check, at best every 15 minutes and sometimes only when you open Apex.'
+            : 'Apex keeps running and shows a quiet notification while it does. During a build it checks every 20 seconds. '
+                  'You can hide that notification in Android settings; alerts still arrive.',
+        style: sans(12, color: g.g700),
+      ),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     final g = context.g, w = watcher;
@@ -241,15 +365,11 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                   'Notifications',
                   subtitle: w.enabled ? 'On for this phone' : 'Off',
                   leading: Icon(w.enabled ? LucideIcons.bellRing : LucideIcons.bellOff, size: 19, color: g.muted),
-                  trailing: GSwitch(w.enabled, label: 'Notifications', (v) async {
-                    final on = await w.setEnabled(v);
-                    if (!context.mounted) return;
-                    if (v && !on) toast(context, 'Allow notifications for Apex in Android settings', error: true);
-                    setState(() {});
-                  }),
+                  trailing: GSwitch(w.enabled, label: 'Notifications', _turn),
                 ),
               ],
             ),
+            if (w.enabled) ..._onTime(g),
             const Section('Tell me about'),
             GList(
               children: [
@@ -270,11 +390,21 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                   ),
               ],
             ),
+            if (w.enabled) ...[
+              const SizedBox(height: 12),
+              GList(
+                children: [
+                  NavRow(
+                    LucideIcons.layoutGrid,
+                    'Projects',
+                    subtitle: w.muted.isEmpty ? 'All of them' : '${count(w.muted.length, 'project')} muted',
+                    onTap: _mute,
+                  ),
+                ],
+              ),
+            ],
             const SizedBox(height: 10),
-            Text(
-              'Vercel cannot push to other apps, so Apex checks for you: every 15 minutes, and every minute while something is building. Android may delay checks to save battery. Covers ${session.scope!.name}, the scope you are in.',
-              style: sans(12, color: g.g700),
-            ),
+            Text('Covers every team and account you added to Apex.', style: sans(12, color: g.g700)),
             const Section('Home-screen widgets'),
             GList(
               children: [

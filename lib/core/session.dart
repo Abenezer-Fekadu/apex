@@ -141,6 +141,9 @@ class Session extends ChangeNotifier {
     }),
   );
 
+  /// For looking into a scope without switching to it.
+  Api apiFor(Account a, Scope s) => Api(a.token, teamId: s.id, client: _client);
+
   Future<void> select(Account a, Scope s) async {
     _activate(a, s);
     await _save();

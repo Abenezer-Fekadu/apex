@@ -48,6 +48,8 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         ContextCompat.registerReceiver(this, receiver, IntentFilter(statusAction), ContextCompat.RECEIVER_NOT_EXPORTED)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "apex/watch")
+            .setMethodCallHandler { call, result -> WatchControl.handle(this, call, result) }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "apex/updates").setMethodCallHandler { call, result ->
             when (call.method) {
                 "device" -> result.success(

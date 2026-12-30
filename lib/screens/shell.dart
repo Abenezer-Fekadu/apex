@@ -15,6 +15,7 @@ import 'home.dart';
 import 'login.dart';
 import 'new_project.dart';
 import 'projects.dart';
+import 'search.dart';
 import 'settings.dart';
 
 class Shell extends StatefulWidget {
@@ -278,6 +279,13 @@ class _Header extends StatelessWidget {
                 ],
               ),
             ),
+          ),
+          const SizedBox(width: 8),
+          IconBtn(
+            LucideIcons.search,
+            label: 'Search',
+            boxed: true,
+            onTap: () => push<void>(context, const SearchScreen()),
           ),
           const SizedBox(width: 8),
           IconBtn(LucideIcons.plus, label: 'New project', boxed: true, onTap: onNew),

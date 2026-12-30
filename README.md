@@ -10,8 +10,10 @@ Unofficial; not affiliated with Vercel.
 The app calls `https://api.vercel.com` directly from the device. The token is kept in the Android Keystore / iOS
 Keychain. Environment variable values are never written to disk.
 
-On Android the app checks for finished deployments in the background (every 15 minutes, more often during a build),
-sends notifications and keeps the two home-screen widgets current. No server is involved.
+On Android the app keeps checking for finished deployments while it is closed, sends notifications and keeps the two
+home-screen widgets current. `WatchService` is a foreground service that runs `watchMain` in `lib/core/watcher.dart`:
+every 1 or 3 minutes when nothing is building, every 20 seconds during a build. It starts again after a reboot or an
+update. In "Saver" mode only Android's own background job runs, which can be hours late. No server is involved.
 
 ## Run and test
 
